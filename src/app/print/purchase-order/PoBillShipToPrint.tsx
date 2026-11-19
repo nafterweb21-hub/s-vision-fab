@@ -1,6 +1,5 @@
 // "Shipped to" (consignee) box for the PO and PO-Subcon printouts.
-// The consignee is optional: POs saved without one fall back to their bill-to (or, failing
-// that, the company profile) as the ship-to.
+// The consignee is optional: POs saved without one print no ship-to box at all.
 
 type Company = {
   companyName?: string | null;
@@ -65,40 +64,24 @@ function PartyBlock({ name, address, contactPerson, phone, email, fax, gstin, st
   );
 }
 
-export default function PoBillShipToPrint({ company, po }: { company: Company; po: PoParties }) {
-  const billTo: Party = po.billToName
-    ? {
-        name: po.billToName,
-        address: po.billToAddress,
-        contactPerson: po.billToContactPerson,
-        phone: po.billToPhone,
-        email: po.billToEmail,
-        fax: po.billToFax,
-        gstin: po.billToGstin,
-        state: po.billToState,
-      }
-    : {
-        name: company?.companyName,
-        address: company?.address,
-        phone: company?.phoneNo,
-        email: company?.email,
-        fax: company?.faxNo,
-        gstin: company?.gstRegistrationNo,
-      };
+export function hasPoShipTo(po: PoParties) {
+  return !!po.differentShipTo && !!(po.consigneeName || po.consigneeAddress);
+}
 
-  const shipTo: Party = po.differentShipTo && (po.consigneeName || po.consigneeAddress)
-    ? {
-        name: po.consigneeName || billTo.name,
-        address: po.consigneeAddress,
-        phone: po.consigneePhone,
-        gstin: po.consigneeGstin,
-        state: po.consigneeState,
-        country: po.consigneeCountry,
-      }
-    : billTo;
+export default function PoBillShipToPrint({ po, style }: { company?: Company; po: PoParties; style?: React.CSSProperties }) {
+  if (!hasPoShipTo(po)) return null;
+
+  const shipTo: Party = {
+    name: po.consigneeName || po.billToName,
+    address: po.consigneeAddress,
+    phone: po.consigneePhone,
+    gstin: po.consigneeGstin,
+    state: po.consigneeState,
+    country: po.consigneeCountry,
+  };
 
   return (
-    <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "11px", marginTop: "10px" }}>
+    <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "11px", marginTop: "10px", ...style }}>
       <tbody>
         <tr>
           <td style={{ ...cell, width: "100%" }}>

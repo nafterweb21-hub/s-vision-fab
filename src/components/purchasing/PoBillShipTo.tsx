@@ -5,8 +5,8 @@ import { SearchableSelect } from "@/components/SearchableSelect";
 import { Badge, Card, Field, inputClass, selectTriggerClass } from "@/components/form-ui";
 
 // Optional "Details of Consignee | Shipped to" for purchase orders. Left blank, the
-// printout ships to the bill-to (the PO's company). Picking a customer
-// auto-fills the consignee name, default address, GSTIN, state and phone; the chosen
+// printout prints no ship-to box. The user picks the consignee name, then one of its
+// addresses; picking the address fills country, state, GSTIN and phone. The chosen
 // values are stored as text on the PO. (Billed to on the printout is the PO's company.)
 
 export type PoCustomer = {
@@ -88,22 +88,20 @@ export function poShipToFromRecord(po: Partial<Record<keyof PoShipTo, string | b
   return out;
 }
 
-/** Fills the consignee from a customer: its name, default address, GSTIN, state and default contact phone. */
-export function applyPoCustomer(value: PoShipTo, customers: PoCustomer[] | undefined, customerId: string): PoShipTo {
+/** Picking a consignee name sets only the name; address and details wait for the address pick. */
+export function selectPoConsignee(value: PoShipTo, customers: PoCustomer[] | undefined, customerId: string): PoShipTo {
   const c = customers?.find((x) => x.id === customerId);
-  const defAddress = c?.addresses?.find((a) => a.isDefault) || c?.addresses?.[0];
-  const defContact = c?.contactPersons?.find((p) => p.isDefault) || c?.contactPersons?.[0];
   return {
     ...value,
     billToCustomerId: customerId,
     ...emptyBillTo,
     differentShipTo: true,
     consigneeName: c?.customerName || "",
-    consigneeAddress: defAddress?.address || "",
-    consigneeGstin: c?.gstin || "",
-    consigneePhone: defContact?.telNo || "",
-    consigneeState: defAddress?.state || c?.placeOfSupply || "",
-    consigneeCountry: value.consigneeCountry || "India",
+    consigneeAddress: "",
+    consigneeGstin: "",
+    consigneePhone: "",
+    consigneeState: "",
+    consigneeCountry: "India",
   };
 }
 
@@ -127,9 +125,21 @@ export default function PoBillShipTo({
   // Selects are keyed by the stored text, so saved POs re-select the matching record.
   const shipToAddressId = addresses.find((a) => a.address === value.consigneeAddress)?.id || "";
 
+  // Picking the ship-to address fills the remaining consignee details from the customer.
   const handleAddressChange = (id: string) => {
     const a = addresses.find((x) => x.id === id);
-    set({ consigneeAddress: a?.address || "", ...(a?.state ? { consigneeState: a.state } : {}) });
+    if (!a) {
+      set({ consigneeAddress: "", consigneeGstin: "", consigneePhone: "", consigneeState: "" });
+      return;
+    }
+    const contact = customer?.contactPersons?.find((p) => p.isDefault) || customer?.contactPersons?.[0];
+    set({
+      consigneeAddress: a.address,
+      consigneeState: a.state || customer?.placeOfSupply || "",
+      consigneeGstin: customer?.gstin || "",
+      consigneePhone: contact?.telNo || "",
+      consigneeCountry: value.consigneeCountry || "India",
+    });
   };
 
   return (
@@ -137,7 +147,7 @@ export default function PoBillShipTo({
       icon={MapPin}
       tone="emerald"
       title="Details of Consignee | Shipped to"
-      description="Picking a consignee fills its default address, GSTIN, state and phone"
+      description="Pick a consignee, then its address, to fill country, state, GSTIN and phone"
       actions={<Badge tone="slate">Optional</Badge>}
       className="h-full"
     >
@@ -145,7 +155,7 @@ export default function PoBillShipTo({
         <Field label="Name (Consignee)" className="sm:col-span-2">
           <SearchableSelect
             value={customer?.id || ""}
-            onChange={(e) => onChange(applyPoCustomer(value, customers, e.target.value))}
+            onChange={(e) => onChange(selectPoConsignee(value, customers, e.target.value))}
             disabled={readOnly}
             className={selectTriggerClass}
           >

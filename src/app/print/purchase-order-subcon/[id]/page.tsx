@@ -1,5 +1,5 @@
 import { prisma } from "@/lib/prisma";
-import PoBillShipToPrint from "../../purchase-order/PoBillShipToPrint";
+import PoBillShipToPrint, { hasPoShipTo } from "../../purchase-order/PoBillShipToPrint";
 import { notFound } from "next/navigation";
 import PrintToolbar from "@/app/print/PrintToolbar";
 import CompanyLogo from "../../purchase-order/[id]/CompanyLogo";
@@ -50,6 +50,7 @@ export default async function PrintPurchaseOrderSubconPage(
 
   if (!po) notFound();
 
+  const showShipTo = hasPoShipTo(po);
   const primarySupplierAddress = po.supplier?.addresses?.find((a) => a.isDefault)?.address || po.supplier?.addresses?.[0]?.address || "";
   
   return (
@@ -67,7 +68,7 @@ export default async function PrintPurchaseOrderSubconPage(
         h1.title { text-align: center; font-size: 18px; margin: 20px 0; font-weight: bold; text-decoration: underline; }
         
         table.items-table { width: 100%; border-collapse: collapse; border: 1px solid #111; font-size: 11px; margin-top: 15px; }
-        table.items-table th, table.items-table td { border: 1px solid #111; padding: 5px; }
+        table.items-table > * > tr > th, table.items-table > * > tr > td { border: 1px solid #111; padding: 5px; }
         table.items-table th { color: #111; font-weight: bold; }
         
         @media screen {
@@ -98,8 +99,8 @@ export default async function PrintPurchaseOrderSubconPage(
 
         <h1 className="title">PURCHASE ORDER - SUBCON</h1>
 
-        <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '15px' }}>
-          <div style={{ width: '55%' }}>
+        <div style={{ display: 'flex', alignItems: 'stretch', gap: '16px', marginBottom: '15px' }}>
+          <div style={{ width: showShipTo ? '50%' : '100%', border: '1px solid #111', padding: '6px 8px', boxSizing: 'border-box' }}>
             <div style={{ marginBottom: '2px' }}>To :</div>
             <div className="dyn font-bold" style={{ fontSize: '13px', marginBottom: '2px' }}>{po.supplier?.supplierName}</div>
             <div className="dyn" style={{ whiteSpace: 'pre-wrap', marginBottom: '4px' }}>{primarySupplierAddress}</div>
@@ -109,10 +110,8 @@ export default async function PrintPurchaseOrderSubconPage(
               <div>Fax : <span className="dyn">{po.faxNo || "—"}</span></div>
             </div>
             <div>Email : <span className="dyn">{po.email || "—"}</span></div>
-          </div>
-          
-          <div style={{ width: '40%' }}>
-            <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '11px' }}>
+
+            <table style={{ width: '100%', maxWidth: '320px', borderCollapse: 'collapse', fontSize: '11px', marginTop: '12px' }}>
               <tbody>
                 <tr><td style={{ width: '35%', paddingBottom: '4px' }}>PO No</td><td style={{ width: '5%', paddingBottom: '4px' }}>:</td><td className="dyn" style={{ paddingBottom: '4px' }}>{po.poNo}</td></tr>
                 <tr><td style={{ paddingBottom: '4px' }}>Date</td><td style={{ paddingBottom: '4px' }}>:</td><td className="dyn" style={{ paddingBottom: '4px' }}>{fmtDate(po.date)}</td></tr>
@@ -121,9 +120,13 @@ export default async function PrintPurchaseOrderSubconPage(
               </tbody>
             </table>
           </div>
-        </div>
 
-        <PoBillShipToPrint company={po.company} po={po} />
+          {showShipTo && (
+            <div style={{ width: '50%', display: 'flex' }}>
+              <PoBillShipToPrint po={po} style={{ marginTop: 0, height: '100%' }} />
+            </div>
+          )}
+        </div>
 
         <table className="items-table">
           <thead>

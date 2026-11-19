@@ -3,7 +3,7 @@ import { SearchableSelect } from "@/components/SearchableSelect";
 import React, { useEffect, useMemo, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
-import PoBillShipTo, { emptyPoShipTo, poShipToFromRecord, applyPoCustomer, type PoCustomer, type PoShipTo } from "@/components/purchasing/PoBillShipTo";
+import PoBillShipTo, { emptyPoShipTo, poShipToFromRecord, type PoCustomer, type PoShipTo } from "@/components/purchasing/PoBillShipTo";
 import {
   Loader2,
   ArrowLeft,
@@ -129,11 +129,9 @@ export default function PurchaseOrderSubconEditPage() {
   const [remark, setRemark] = useState("");
   const [shipTo, setShipTo] = useState<PoShipTo>(emptyPoShipTo);
 
-  // Selecting a work order auto-fills the Consignee | Shipped to with that work order's customer.
+  // The consignee is picked by hand in the Shipped to card; the work order does not fill it.
   function handleWorkOrderChange(woNo: string) {
     setWorkOrderNo(woNo);
-    const customerId = data?.workOrders?.find((w) => w.workOrderNo === woNo)?.customerId;
-    if (customerId) setShipTo((prev) => applyPoCustomer(prev, data?.customers, customerId));
   }
   const [items, setItems] = useState<Item[]>([]);
 
@@ -233,8 +231,14 @@ export default function PurchaseOrderSubconEditPage() {
   const selectedWorkOrder = useMemo(() => data?.workOrders?.find(w => w.workOrderNo === workOrderNo), [data, workOrderNo]);
   const woRoutingProcesses = useMemo(() => {
     if (!selectedWorkOrder) return [];
-    return selectedWorkOrder.inProcesses.flatMap(ip => ip.routingProcesses);
-  }, [selectedWorkOrder]);
+    // A subcon PO only buys outsourced work, so offer just the WO's processes under the
+    // "Outsources" main process (there is no separate outsource flag; it is identified by name).
+    // Processes already chosen on a line stay listed so older saved POs still show them.
+    const chosen = new Set(items.map(it => it.woRoutingProcessId).filter(Boolean));
+    return selectedWorkOrder.inProcesses
+      .flatMap(ip => ip.routingProcesses)
+      .filter(rp => /outsourc/i.test(rp.mainProcess?.process || "") || chosen.has(rp.id));
+  }, [selectedWorkOrder, items]);
 
   const selectedSupplier = useMemo(() => data?.suppliers?.find((s) => s.id === supplierId) || null, [data, supplierId]);
   const contactPersons = useMemo(() => selectedSupplier?.contactPersons || [], [selectedSupplier]);

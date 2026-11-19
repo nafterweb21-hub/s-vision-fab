@@ -3,7 +3,7 @@ import { SearchableSelect } from "@/components/SearchableSelect";
 import React, { useEffect, useMemo, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
-import PoBillShipTo, { emptyPoShipTo, poShipToFromRecord, applyPoCustomer, type PoCustomer, type PoShipTo } from "@/components/purchasing/PoBillShipTo";
+import PoBillShipTo, { emptyPoShipTo, poShipToFromRecord, type PoCustomer, type PoShipTo } from "@/components/purchasing/PoBillShipTo";
 import {
   Loader2,
   ArrowLeft,
@@ -135,11 +135,9 @@ export default function PurchaseOrderEditPage() {
   const [remark, setRemark] = useState("");
   const [shipTo, setShipTo] = useState<PoShipTo>(emptyPoShipTo);
 
-  // Selecting a work order auto-fills the Consignee | Shipped to with that work order's customer.
+  // The consignee is picked by hand in the Shipped to card; the work order does not fill it.
   function handleWorkOrderChange(woNo: string) {
     setWorkOrderNo(woNo);
-    const customerId = data?.workOrders?.find((w) => w.workOrderNo === woNo)?.customerId;
-    if (customerId) setShipTo((prev) => applyPoCustomer(prev, data?.customers, customerId));
   }
   const [items, setItems] = useState<Item[]>([]);
 
@@ -248,16 +246,12 @@ export default function PurchaseOrderEditPage() {
             taxAmount: "0.00",
           }]);
 
-          // "Convert to PO" from the PR list: prefill company, work order, consignee and items from the PR.
+          // "Convert to PO" from the PR list: prefill company, work order and items from the PR.
           const prId = new URLSearchParams(window.location.search).get("prId");
           const pr = prId ? fd.purchaseRequisitions?.find((p: any) => p.id === prId) : null;
           if (pr) {
             if (pr.companyId) setCompanyId(pr.companyId);
-            if (pr.workOrderNo) {
-              setWorkOrderNo(pr.workOrderNo);
-              const customerId = fd.workOrders?.find((w: any) => w.workOrderNo === pr.workOrderNo)?.customerId;
-              if (customerId) setShipTo((prev) => applyPoCustomer(prev, fd.customers, customerId));
-            }
+            if (pr.workOrderNo) setWorkOrderNo(pr.workOrderNo);
             handlePrChange(pr.id, fd);
           } else if (prId) {
             setError("The selected Purchase Requisition is not available for conversion (it must be Submitted).");
