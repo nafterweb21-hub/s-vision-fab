@@ -1,4 +1,5 @@
 import { prisma } from "@/lib/prisma";
+import { getPrintSetting } from "@/lib/print-settings";
 import { notFound } from "next/navigation";
 import PrintToolbar from "@/app/print/PrintToolbar";
 
@@ -35,7 +36,7 @@ export default async function PrintCocPage(
   if (!coc) notFound();
 
   const company = await prisma.companyProfile.findFirst({ where: { status: "Active" } });
-  const settings = await prisma.generalSetting.findFirst();
+  const settings = await getPrintSetting("operations");
 
   // Fallback to static if no company
   const companyName = company?.companyName || "Vision One Pte Ltd";
@@ -75,7 +76,10 @@ export default async function PrintCocPage(
         .body-text { margin-bottom: 25mm; line-height: 1.8; text-transform: uppercase; color: #000; }
         .body-text .dynamic-blue { color: #3b82f6; }
         
-        .signatures { display: flex; justify-content: space-between; margin-bottom: 20mm; }
+        /* Single-sheet certificate: the page is a flex column so the signature block
+           (margin-top: auto) sits at the bottom of the sheet. */
+        .page { display: flex; flex-direction: column; }
+        .signatures { display: flex; justify-content: space-between; margin-top: auto; }
         .sig-block { width: 35%; }
         .sig-title { margin-bottom: 5px; color: #000; text-transform: uppercase; }
         .sig-role { margin-bottom: 5px; color: #000; text-transform: uppercase; }
@@ -291,7 +295,7 @@ export default async function PrintCocPage(
               <img 
                 src={settings.signatureUrl.startsWith("/uploads") ? `/api${settings.signatureUrl}` : settings.signatureUrl} 
                 alt="Signature" 
-                style={{ maxHeight: "40px", marginBottom: "4px" }} 
+                style={{ maxHeight: `${settings.signatureHeight ?? 40}px`, marginBottom: "4px" }} 
               />
             )}
             <div className="sig-line"></div>
@@ -305,7 +309,7 @@ export default async function PrintCocPage(
               <img 
                 src={settings.signatureUrl.startsWith("/uploads") ? `/api${settings.signatureUrl}` : settings.signatureUrl} 
                 alt="Signature" 
-                style={{ maxHeight: "40px", marginBottom: "4px" }} 
+                style={{ maxHeight: `${settings.signatureHeight ?? 40}px`, marginBottom: "4px" }} 
               />
             )}
             <div className="sig-line"></div>

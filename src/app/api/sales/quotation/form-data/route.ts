@@ -6,8 +6,9 @@ export async function GET() {
   try {
     const [employees, customers, paymentTerms, currencies, taxes, finishedGoods, uoms, termsAndConditionProfiles, companies] = await Promise.all([
       prisma.employee.findMany({
-        where: { status: RecordStatus.Active },
-        select: { id: true, name: true, email: true, code: true },
+        // Only directors can be picked as "Our Contact" or "Prepared By".
+        where: { status: RecordStatus.Active, designation: { contains: "director", mode: "insensitive" } },
+        select: { id: true, name: true, email: true, code: true, designation: true },
         orderBy: { name: "asc" },
       }),
       prisma.customerProfile.findMany({

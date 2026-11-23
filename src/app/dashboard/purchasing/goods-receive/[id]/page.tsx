@@ -14,6 +14,7 @@ import {
   Send,
   AlertCircle,
   Lock,
+  Printer,
   FileText,
   Receipt,
   ClipboardList,
@@ -354,6 +355,11 @@ export default function GoodsReceiveFormPage() {
             <button type="button" onClick={() => router.push("/dashboard/purchasing/goods-receive")} className={buttonClass("ghost", "md")}>
               Back
             </button>
+            {!isNew && existing?.id && (
+              <a href={`/print/goods-receive/${existing.id}`} target="_blank" rel="noopener noreferrer" className={buttonClass("secondary", "md")}>
+                <Printer size={14} /> Print
+              </a>
+            )}
             {isReadonly && (
               <span className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-3 text-xs font-medium text-slate-500">
                 <Lock size={13} /> View only

@@ -5,6 +5,7 @@ import { requirePermission } from "@/lib/authz";
 import { PoApprovalError, decidePoApproval, poApprovalRequirement } from "@/lib/po-approval-logic";
 import { PO_EDITABLE_STATUSES } from "@/lib/po-approval-rules";
 import { recomputePrPoStatus } from "@/lib/pr-po-status";
+import { recomputePoReceiveStatus } from "@/lib/po-receive-status";
 
 const REVISABLE_STATUSES = [
   "Pending For Approval",
@@ -136,6 +137,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
             mobileNo: po.mobileNo,
             email: po.email,
             purchaserId: po.purchaserId,
+            paymentTerm: po.paymentTerm,
             receiveStatus: po.receiveStatus,
             remark: po.remark,
             status: "Draft",
@@ -200,6 +202,8 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
 
         // The new revision now carries the PR quantities in place of the Old Version.
         await recomputePrPoStatus(tx, po.purchaseRequisitionId);
+        // Returns moved onto the new revision; its lines may have new quantities.
+        if (po.type === "SUBCON") await recomputePoReceiveStatus(tx, newPo.id);
 
         return NextResponse.json(newPo);
       }
@@ -210,6 +214,8 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
           where: { id: po.id },
           data: { status: "Issued" },
         });
+        // NA → Not Received now that the PO-Subcon can be handed over and returned.
+        if (po.type === "SUBCON") await recomputePoReceiveStatus(tx, po.id);
         return NextResponse.json({ success: true, status: "Issued" });
       }
 

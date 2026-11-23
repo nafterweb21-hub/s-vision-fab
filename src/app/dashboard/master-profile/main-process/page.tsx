@@ -15,6 +15,7 @@ interface MainProcess {
   id: string;
   process: string;
   remark: string | null;
+  outsource: boolean;
   status: string;
 }
 
@@ -148,6 +149,7 @@ export default function MainProcessProfilePage() {
                 <tr className="border-b border-blue-200 bg-blue-50 text-xs font-bold uppercase tracking-wider text-blue-500 ">
                   <th className="px-6 py-4">Main Process</th>
                   <th className="px-6 py-4">Remark</th>
+                  <th className="px-6 py-4 w-32">Outsources</th>
                   <th className="px-6 py-4 w-32">Status</th>
                   <th className="px-6 py-4 text-right w-32">Actions</th>
                 </tr>
@@ -163,6 +165,13 @@ export default function MainProcessProfilePage() {
                     </td>
                     <td className="px-6 py-4 text-sm text-blue-700">
                       {item.remark || "-"}
+                    </td>
+                    <td className="px-6 py-4 text-sm">
+                      {item.outsource ? (
+                        <span className="inline-flex rounded-full bg-cyan-50 border border-cyan-200 px-2.5 py-0.5 text-xs font-bold text-cyan-700">Yes</span>
+                      ) : (
+                        <span className="text-blue-400">No</span>
+                      )}
                     </td>
                     <td className="px-6 py-4">
                       <div className="relative inline-block">

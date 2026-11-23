@@ -19,7 +19,11 @@ export type PrintDocumentKey =
   | "coc"
   | "delivery-label"
   | "delivery-order"
+  | "goods-receive"
+  | "goods-return"
   | "invoice"
+  | "job-work-inward"
+  | "job-work-return"
   | "ncr"
   | "purchase-order"
   | "purchase-order-subcon"
@@ -49,6 +53,30 @@ function withRevision(no: string, revision: number | null | undefined): string {
 }
 
 export const PRINT_DOCUMENTS: Record<PrintDocumentKey, PrintDocument> = {
+  "job-work-inward": {
+    resolveName: async (id) => {
+      const row = await prisma.jobWorkInward.findUnique({ where: { id }, select: { jwiNo: true } });
+      return row && `JWI ${row.jwiNo}`;
+    },
+  },
+  "job-work-return": {
+    resolveName: async (id) => {
+      const row = await prisma.jobWorkReturn.findUnique({ where: { id }, select: { jwrNo: true } });
+      return row && `JWR ${row.jwrNo}`;
+    },
+  },
+  "goods-receive": {
+    resolveName: async (id) => {
+      const row = await prisma.goodsReceive.findUnique({ where: { id }, select: { grNo: true } });
+      return row && `GRN ${row.grNo}`;
+    },
+  },
+  "goods-return": {
+    resolveName: async (id) => {
+      const row = await prisma.goodsReturn.findUnique({ where: { id }, select: { rtnNo: true } });
+      return row && `Goods Return ${row.rtnNo}`;
+    },
+  },
   coc: {
     resolveName: async (id) => {
       const row = await prisma.certificateOfConformity.findUnique({

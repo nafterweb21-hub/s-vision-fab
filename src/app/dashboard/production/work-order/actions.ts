@@ -1,7 +1,9 @@
 "use server";
+import { workOrderHref } from "@/lib/work-order-url";
 
 import { prisma } from "@/lib/prisma";
 import { revalidatePath } from "next/cache";
+import { closedSheetMinutes } from "@/lib/timesheet-time";
 
 // ──────────────────────────────────────────────────────────────────────────────
 // Outstanding Work — SO batches that have a workOrderNo assigned but no WO row yet
@@ -153,7 +155,7 @@ export async function updateWorkOrderEditable(
       },
     });
 
-    revalidatePath(`/dashboard/production/work-order/${workOrderNo}`);
+    revalidatePath(workOrderHref(workOrderNo));
     return { success: true };
   } catch (err: any) {
     console.error("updateWorkOrderEditable:", err);
@@ -208,7 +210,31 @@ export async function transitionWorkOrderStatus(workOrderNo: string, next: strin
     }
 
     await prisma.workOrder.update({ where: { workOrderNo }, data: { status: next } });
-    revalidatePath(`/dashboard/production/work-order/${workOrderNo}`);
+
+    // A cancelled WO can't be worked on: close any scan-ins still open on it so they stop
+    // showing as active sessions on the terminal (no output is recorded for them).
+    if (next === "Cancelled") {
+      const open = await prisma.productionTimesheet.findMany({
+        where: { timeOut: null, routingProcess: { inProcess: { workOrderNo } } },
+        select: { id: true, timeIn: true, totalIdleMinutes: true, isPaused: true, lastPauseTime: true },
+      });
+      const now = new Date();
+      for (const t of open) {
+        await prisma.productionTimesheet.update({
+          where: { id: t.id },
+          data: {
+            timeOut: now,
+            ...closedSheetMinutes(t, now),
+            completed: false,
+            isPaused: false,
+            lastPauseTime: null,
+          },
+        });
+      }
+      revalidatePath("/terminal");
+    }
+
+    revalidatePath(workOrderHref(workOrderNo));
     revalidatePath("/dashboard/production/work-order");
     return { success: true };
   } catch (err: any) {
@@ -260,7 +286,7 @@ export async function addInProcess(data: {
       },
     });
 
-    revalidatePath(`/dashboard/production/work-order/${data.workOrderNo}/routing`);
+    revalidatePath(workOrderHref(data.workOrderNo, "/routing"));
     return { success: true, id: created.id };
   } catch (err: any) {
     console.error("addInProcess:", err);
@@ -298,7 +324,7 @@ export async function updateInProcess(
       },
     });
 
-    revalidatePath(`/dashboard/production/work-order/${ip.workOrderNo}/routing`);
+    revalidatePath(workOrderHref(ip.workOrderNo, "/routing"));
     return { success: true };
   } catch (err: any) {
     return { success: false, error: err.message || "Failed to update" };
@@ -373,7 +399,7 @@ export async function addRoutingProcess(data: {
       },
     });
 
-    revalidatePath(`/dashboard/production/work-order/${ip.workOrderNo}/routing`);
+    revalidatePath(workOrderHref(ip.workOrderNo, "/routing"));
     return { success: true, id: created.id };
   } catch (err: any) {
     console.error("addRoutingProcess:", err);
@@ -408,7 +434,7 @@ export async function updateRoutingProcessTarget(id: string, targetCompletionDat
       },
       include: { inProcess: true },
     });
-    revalidatePath(`/dashboard/production/work-order/${rp.inProcess.workOrderNo}/routing`);
+    revalidatePath(workOrderHref(rp.inProcess.workOrderNo, "/routing"));
     return { success: true };
   } catch (err: any) {
     return { success: false, error: err.message || "Failed to update" };
@@ -509,8 +535,8 @@ export async function markRoutingProcessStatus(id: string, status: "New" | "WIP"
       }
     }
 
-    revalidatePath(`/dashboard/production/work-order/${wo.workOrderNo}/routing`);
-    revalidatePath(`/dashboard/production/work-order/${wo.workOrderNo}`);
+    revalidatePath(workOrderHref(wo.workOrderNo, "/routing"));
+    revalidatePath(workOrderHref(wo.workOrderNo));
     return { success: true };
   } catch (err: any) {
     return { success: false, error: err.message || "Failed to update status" };
@@ -563,7 +589,7 @@ export async function reorderRoutingProcesses(inProcessId: string, orderedIds: s
       ),
     );
 
-    revalidatePath(`/dashboard/production/work-order/${ip.workOrderNo}/routing`);
+    revalidatePath(workOrderHref(ip.workOrderNo, "/routing"));
     return { success: true };
   } catch (err: any) {
     console.error("reorderRoutingProcesses:", err);
@@ -586,10 +612,19 @@ export async function upsertTimesheet(data: {
   machineCodes?: string;
 }) {
   try {
+    // Manual edit: keep the session's recorded paused time out of the worked total.
+    const existing = data.id
+      ? await prisma.productionTimesheet.findUnique({
+          where: { id: data.id },
+          select: { totalIdleMinutes: true },
+        })
+      : null;
     let totalMinutes: number | null = null;
-    if (data.timeIn && data.timeOut) {
-      const ms = new Date(data.timeOut).getTime() - new Date(data.timeIn).getTime();
-      if (ms > 0) totalMinutes = Number((ms / 60000).toFixed(2));
+    if (data.timeIn && data.timeOut && new Date(data.timeOut) > new Date(data.timeIn)) {
+      totalMinutes = closedSheetMinutes(
+        { timeIn: new Date(data.timeIn), totalIdleMinutes: existing?.totalIdleMinutes },
+        new Date(data.timeOut),
+      ).totalMinutes;
     }
 
     const payload = {
@@ -609,7 +644,7 @@ export async function upsertTimesheet(data: {
       await prisma.productionTimesheet.create({ data: payload });
     }
 
-    revalidatePath(`/dashboard/production/work-order/${data.workOrderNo}/timesheets`);
+    revalidatePath(workOrderHref(data.workOrderNo, "/timesheets"));
     return { success: true };
   } catch (err: any) {
     console.error("upsertTimesheet:", err);
@@ -831,7 +866,7 @@ export async function updateProcessParameters(
       }
     }
 
-    revalidatePath(`/dashboard/production/work-order/${workOrderNo}/timesheets`);
+    revalidatePath(workOrderHref(workOrderNo, "/timesheets"));
     return { success: true };
   } catch (err: any) {
     console.error("updateProcessParameters error:", err);
@@ -895,7 +930,7 @@ export async function editRoutingProcess(id: string, data: {
       },
     });
 
-    revalidatePath(`/dashboard/production/work-order/${rp.inProcess.workOrder.workOrderNo}/routing`);
+    revalidatePath(workOrderHref(rp.inProcess.workOrder.workOrderNo, "/routing"));
     return { success: true };
   } catch (err: any) {
     console.error("editRoutingProcess:", err);
@@ -931,6 +966,8 @@ export async function saveWorkOrderFile(data: {
   try {
     const wo = await prisma.workOrder.findUnique({ where: { workOrderNo: data.workOrderNo } });
     if (!wo) return { success: false, error: "Work Order not found" };
+    const cat = await prisma.fileCategoryProfile.findUnique({ where: { id: data.fileCategoryId }, select: { status: true, name: true } });
+    if (!cat || cat.status !== "Active") return { success: false, error: "Pick an Active file category." };
 
     const file = await prisma.fileProfile.create({
       data: {
@@ -943,7 +980,7 @@ export async function saveWorkOrderFile(data: {
       },
     });
 
-    revalidatePath(`/dashboard/production/work-order/${data.workOrderNo}/files`);
+    revalidatePath(workOrderHref(data.workOrderNo, "/files"));
     return { success: true, data: file };
   } catch (error: any) {
     console.error("Error saving work order file:", error);
@@ -954,7 +991,7 @@ export async function saveWorkOrderFile(data: {
 export async function deleteWorkOrderFile(fileId: string, workOrderNo: string) {
   try {
     await prisma.fileProfile.delete({ where: { id: fileId } });
-    revalidatePath(`/dashboard/production/work-order/${workOrderNo}/files`);
+    revalidatePath(workOrderHref(workOrderNo, "/files"));
     return { success: true };
   } catch (error: any) {
     console.error("Error deleting work order file:", error);

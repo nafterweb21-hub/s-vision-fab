@@ -2,6 +2,7 @@ import { prisma } from "@/lib/prisma";
 import { notFound } from "next/navigation";
 import PrintToolbar from "@/app/print/PrintToolbar";
 import CompanyLogo from "./CompanyLogo";
+import MaterialImagesPrint, { collectMaterialImages } from "@/app/print/MaterialImagesPrint";
 
 export const dynamic = "force-dynamic";
 
@@ -36,30 +37,47 @@ export default async function PrintPurchaseRequisitionPage(
 
   if (!pr) notFound();
 
+  // Material column: part no + material name from the profile (e.g. "MAT-001-ROUNDBAR"); free-text lines keep what was typed.
+  const materialLabel = (it: (typeof pr.items)[number]) => {
+    const mp = it.materialProfile;
+    const fromProfile = mp ? [mp.partNo, mp.description].filter(Boolean).join("-") : "";
+    return fromProfile || it.material || it.description;
+  };
+
+  const imageLines = pr.items.map((it, idx) => ({
+    itemNo: idx + 1,
+    materialId: it.materialProfileId,
+    label: materialLabel(it),
+    imageUrl: it.materialProfile?.imageUrl,
+  }));
+  const hasImages = collectMaterialImages(imageLines).length > 0;
+
   return (
     <>
       <style>{`
         @page { size: A4 portrait; margin: 0; }
         body { margin: 0; padding: 0; background: #fff; color: #111; font-family: var(--print-font); }
-        .page { width: 210mm; min-height: 297mm; padding: 15mm 20mm; box-sizing: border-box; position: relative; font-size: 13px; }
+        .page { width: 210mm; min-height: 297mm; padding: 10mm; box-sizing: border-box; position: relative; font-size: 12px; }
+        .frame { border: 1px solid #111; min-height: calc(297mm - 20mm); padding: 10px 12px; box-sizing: border-box; display: flex; flex-direction: column; }
         .dyn { color: #3b82f6; }
         
-        .header-row { display: flex; justify-content: space-between; align-items: center; margin-bottom: 25px; }
+        .header-row { display: flex; justify-content: space-between; align-items: center; margin-bottom: 15px; }
         .logo-box { width: 55%; display: flex; align-items: center; justify-content: center; min-height: 80px; padding: 10px; font-weight: bold; color: #0284c7; font-size: 16px; }
-        .company-info { width: 40%; font-size: 13px; line-height: 1.4; }
+        .company-info { width: 40%; font-size: 11px; line-height: 1.4; }
         
-        h1.title { text-align: center; font-size: 18px; margin: 25px 0 35px 0; font-weight: bold; text-decoration: underline; color: #000; }
+        h1.title { text-align: center; font-size: 18px; margin: 20px 0; font-weight: bold; text-decoration: underline; color: #000; }
         
-        .info-table { width: 40%; margin-left: auto; margin-bottom: 25px; font-size: 13px; border-collapse: collapse; }
-        .info-table td { padding: 3px 0; }
+        .info-box { border: 1px solid #111; padding: 6px 8px; margin-bottom: 15px; }
+        .info-table { width: 100%; font-size: 11px; border-collapse: collapse; }
+        .info-table td { padding: 2px 4px; vertical-align: top; }
         .info-table td.label { width: 100px; color: #000; }
         .info-table td.colon { width: 15px; color: #000; }
         
-        table.items-table { width: 100%; border-collapse: collapse; border: 1px solid #111; font-size: 12px; margin-bottom: 25px; }
-        table.items-table th, table.items-table td { border: 1px solid #111; padding: 6px 8px; }
+        table.items-table { width: 100%; border-collapse: collapse; border: 1px solid #111; font-size: 11px; margin-bottom: 15px; }
+        table.items-table th, table.items-table td { border: 1px solid #111; padding: 5px; }
         table.items-table th { color: #000; font-weight: bold; text-align: center; }
         
-        .footer-section { font-size: 13px; color: #000; margin-bottom: 30px; }
+        .footer-section { border: 1px solid #111; padding: 10px 12px; font-size: 11px; color: #000; margin-bottom: 15px; }
         .footer-row { display: flex; margin-bottom: 10px; }
         .footer-label { width: 80px; color: #000; }
         .footer-colon { width: 15px; color: #000; }
@@ -67,7 +85,7 @@ export default async function PrintPurchaseRequisitionPage(
         .checkbox-item { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
         .checkbox-box { width: 14px; height: 14px; border: 1px solid #000; display: flex; align-items: center; justify-content: center; font-size: 11px; }
         
-        .as9100-box { border: 1px solid #111; padding: 15px; font-size: 10px; line-height: 1.4; color: #000; margin-bottom: 30px; }
+        .as9100-box { border: 1px solid #111; padding: 15px; font-size: 9px; line-height: 1.4; color: #000; margin-bottom: 15px; }
         
         @media screen {
           body { background: #f1f1f1; }
@@ -82,6 +100,7 @@ export default async function PrintPurchaseRequisitionPage(
       <PrintToolbar doc="purchase-requisition" id={id} label="Print PR" />
 
       <div className="page">
+        <div className="frame">
         <div style={{ textAlign: "right", fontSize: "12px", marginBottom: "15px", color: "#000" }}>V-PUR-002 Rev D</div>
         
         <div className="header-row">
@@ -99,30 +118,20 @@ export default async function PrintPurchaseRequisitionPage(
 
         <h1 className="title">PURCHASE REQUISITION</h1>
 
-        <table className="info-table">
-          <tbody>
-            <tr>
-              <td className="label">PR No</td>
-              <td className="colon">:</td>
-              <td className="dyn">{pr.prNo}</td>
-            </tr>
-            <tr>
-              <td className="label">Date</td>
-              <td className="colon">:</td>
-              <td className="dyn">{fmtDate(pr.date)}</td>
-            </tr>
-            <tr>
-              <td className="label">Requisitor</td>
-              <td className="colon">:</td>
-              <td className="dyn">{pr.requestedBy?.name || "—"}</td>
-            </tr>
-            <tr>
-              <td className="label">Work Order</td>
-              <td className="colon">:</td>
-              <td className="dyn">{pr.workOrderNo || "—"}</td>
-            </tr>
-          </tbody>
-        </table>
+        <div className="info-box">
+          <table className="info-table">
+            <tbody>
+              <tr>
+                <td className="label">PR No</td><td className="colon">:</td><td className="dyn">{pr.prNo}</td>
+                <td className="label">Requisitor</td><td className="colon">:</td><td className="dyn">{pr.requestedBy?.name || "—"}</td>
+              </tr>
+              <tr>
+                <td className="label">Date</td><td className="colon">:</td><td className="dyn">{fmtDate(pr.date)}</td>
+                <td className="label">Work Order</td><td className="colon">:</td><td className="dyn">{pr.workOrderNo || "—"}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
 
         <table className="items-table">
           <thead>
@@ -140,7 +149,7 @@ export default async function PrintPurchaseRequisitionPage(
             {pr.items.map((it, idx) => (
               <tr key={it.id} className="dyn">
                 <td style={{ textAlign: 'center', color: '#000' }}>{idx + 1}</td>
-                <td style={{ textAlign: 'center' }}>{it.material || it.description}</td>
+                <td style={{ textAlign: 'center' }}>{materialLabel(it)}</td>
                 <td style={{ textAlign: 'center' }}>{it.shape}</td>
                 <td style={{ textAlign: 'center' }}>{it.size}</td>
                 <td style={{ textAlign: 'center' }}>{fmtDate(it.deliveryDate)}</td>
@@ -190,10 +199,21 @@ export default async function PrintPurchaseRequisitionPage(
           </div>
         )}
         
-        <div style={{ textAlign: 'right', fontSize: '12px', color: '#000', marginTop: '40px', paddingBottom: '20px' }}>
-          This is computer-generated document. No signature is required.
+        {hasImages && (
+          <div style={{ border: '1px solid #111', padding: '10px 12px', marginBottom: '15px', color: '#000' }}>
+            <MaterialImagesPrint lines={imageLines} />
+          </div>
+        )}
+
+        <div style={{ marginTop: 'auto', paddingTop: '30px', display: 'flex', justifyContent: 'flex-end', fontSize: '11px', color: '#000' }}>
+          <div style={{ width: '200px', display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
+            <div style={{ height: '50px' }}></div>
+            <div style={{ borderTop: '1px solid #111', width: '100%' }}></div>
+            <div style={{ marginTop: '4px', textAlign: 'center' }}>Signature</div>
+          </div>
         </div>
 
+        </div>
       </div>
     </>
   );

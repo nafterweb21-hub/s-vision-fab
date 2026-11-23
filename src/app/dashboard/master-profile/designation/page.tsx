@@ -1,250 +1,253 @@
 "use client";
-import { SearchableSelect } from "@/components/SearchableSelect";
-import { customConfirm } from "@/lib/customConfirm";
-import { toast as hotToast } from "react-hot-toast";
 
-import React, { useState, useEffect, useTransition } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import {
-  getDesignationProfileItems,
-  toggleDesignationProfileStatus,
-  deleteDesignationProfileItem,
-} from "./actions";
+import toast from "react-hot-toast";
+import { Ban, Briefcase, Pencil, Plus, Power, SearchX } from "lucide-react";
+import { Badge, EmptyState, StatusBadge, buttonClass } from "@/components/form-ui";
+import { ErrorBlock, LoadingBlock, SearchBar, StatusTiles } from "@/components/purchasing/DocListParts";
+import { customConfirm } from "@/lib/customConfirm";
+import type { DesignationListRow } from "@/lib/designation-profiles";
+import { getDesignationListItems, toggleDesignationProfileStatus, voidDesignationProfileItem } from "./actions";
+import { DESIGNATION_BASE, DesignationBreadcrumb } from "./components/designation-shared";
 
-interface DesignationProfile {
-  id: string;
-  designation: string;
-  remark: string | null;
-  status: string;
-  createdBy: string | null;
-  updatedBy: string | null;
-  createdAt: Date | string;
-  updatedAt: Date | string;
-}
+const TABS = ["All", "Active", "Inactive", "Void"] as const;
+type Tab = (typeof TABS)[number];
 
 export default function DesignationProfilePage() {
-  const [items, setItems] = useState<DesignationProfile[]>([]);
-  const [searchQuery, setSearchQuery] = useState("");
-  const [statusFilter, setStatusFilter] = useState("All");
-  const [isLoading, setIsLoading] = useState(true);
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [rows, setRows] = useState<DesignationListRow[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [search, setSearch] = useState("");
+  const [tab, setTab] = useState<Tab>("All");
 
-  const [isPending, startTransition] = useTransition();
-
-  const loadData = async () => {
-    setIsLoading(true);
-    setErrorMsg(null);
-
-    const res = await getDesignationProfileItems();
-
-    if (res.success && res.data) {
-      setItems(res.data as DesignationProfile[]);
-    } else {
-      setErrorMsg(res.error || "Failed to load designation profiles.");
-    }
-
-    setIsLoading(false);
-  };
-
-  useEffect(() => {
-    loadData();
+  const load = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    const res = await getDesignationListItems();
+    if (res.success) setRows(res.data);
+    else setError(res.error);
+    setLoading(false);
   }, []);
 
-  const handleToggleStatus = async (id: string) => {
-    startTransition(async () => {
-      const res = await toggleDesignationProfileStatus(id);
-      if (res.success) {
-        loadData();
-      } else {
-        hotToast.error(res.error || "Failed to change status.");
+  useEffect(() => {
+    void Promise.resolve().then(load);
+  }, [load]);
+
+  const counts = useMemo(() => {
+    const c: Record<Tab, number> = { All: 0, Active: 0, Inactive: 0, Void: 0 };
+    for (const r of rows) {
+      if (r.voided) c.Void += 1;
+      else {
+        c.All += 1;
+        if (r.status === "Active") c.Active += 1;
+        else c.Inactive += 1;
       }
-    });
-  };
-
-  const handleDelete = async (id: string) => {
-    if (await customConfirm("Are you sure you want to delete this designation profile?")) {
-      startTransition(async () => {
-        const res = await deleteDesignationProfileItem(id);
-        if (res.success) {
-          loadData();
-        } else {
-          hotToast.error(res.error || "Failed to delete designation profile.");
-        }
-      });
     }
+    return c;
+  }, [rows]);
+
+  const q = search.trim().toLowerCase();
+  const visible = rows.filter((r) => {
+    const inTab =
+      tab === "Void" ? r.voided : !r.voided && (tab === "All" || (tab === "Active" ? r.status === "Active" : r.status !== "Active"));
+    if (!inTab) return false;
+    return !q || r.designation.toLowerCase().includes(q) || (r.remark ?? "").toLowerCase().includes(q);
+  });
+  const hasFilters = q !== "" || tab !== "All";
+  const clearFilters = () => {
+    setSearch("");
+    setTab("All");
   };
 
-  const filteredItems = items.filter((m) => {
-    const matchesSearch =
-      m.designation.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      (m.remark?.toLowerCase() || "").includes(searchQuery.toLowerCase());
-    const matchesStatus = statusFilter === "All" || m.status === statusFilter;
-    return matchesSearch && matchesStatus;
-  });
+  const toggle = async (r: DesignationListRow) => {
+    if (
+      r.status === "Active" &&
+      r.processes > 0 &&
+      !(await customConfirm(`Deactivate ${r.designation}? It is mapped to ${r.processes} sub process${r.processes === 1 ? "" : "es"}; it will no longer be offered on new employees.`))
+    )
+      return;
+    setBusyId(r.id);
+    const res = await toggleDesignationProfileStatus(r.id);
+    setBusyId(null);
+    if (!res.success) return void toast.error(res.error);
+    setRows((prev) => prev.map((x) => (x.id === r.id ? { ...x, status: res.status } : x)));
+    toast.success(`${r.designation} is now ${res.status}.`);
+  };
+
+  const voidRow = async (r: DesignationListRow) => {
+    if (!(await customConfirm(`Void ${r.designation}? Voided designations are kept for audit and cannot be restored or reused.`))) return;
+    setBusyId(r.id);
+    const res = await voidDesignationProfileItem(r.id);
+    setBusyId(null);
+    if (!res.success) return void toast.error(res.error);
+    setRows((prev) => prev.map((x) => (x.id === r.id ? { ...x, voided: true, status: "Inactive" } : x)));
+    toast.success(`${r.designation} voided.`);
+  };
+
+  const addButton = (
+    <Link href={`${DESIGNATION_BASE}/new`} className={buttonClass("primary", "md")}>
+      <Plus size={14} /> New Designation
+    </Link>
+  );
+  const firstLoad = loading && rows.length === 0;
 
   return (
-    <div className="flex-1 flex flex-col p-4 space-y-4 w-full bg-blue-50 text-blue-900">
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight text-blue-900 ">
-            Designation Profile
-          </h1>
-          <p className="text-sm text-blue-500 mt-1">
-            Maintain the master list of employee designations used in the system.
-          </p>
+    <div className="space-y-4">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+        <div className="flex min-w-0 items-center gap-3">
+          <span className="hidden h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-indigo-600 to-violet-600 text-white shadow-sm shadow-indigo-600/20 sm:inline-flex">
+            <Briefcase size={18} />
+          </span>
+          <div className="min-w-0">
+            <DesignationBreadcrumb />
+            <h1 className="text-lg font-semibold leading-tight text-slate-900">Designation Profile</h1>
+            <p className="text-xs text-slate-500">Job titles for employees. A designation decides which sub processes its employees can run in the terminal.</p>
+          </div>
         </div>
-
-        <Link
-          href="/dashboard/master-profile/designation/new"
-          className="inline-flex items-center gap-2 rounded-lg bg-cyan-600 hover:bg-cyan-500 px-4 py-2.5 text-sm font-bold text-white shadow-md transition-colors cursor-pointer"
-        >
-          <svg className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24">
-            <path strokeLinecap="round" strokeLinejoin="round" d="M12 4.5v15m7.5-7.5h-15" />
-          </svg>
-          Add Designation
-        </Link>
+        {addButton}
       </div>
 
-      <div className="rounded-xl border border-blue-200 bg-white p-4 flex flex-col sm:flex-row gap-4">
-        <div className="relative flex-1 max-w-md">
-          <div className="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3">
-            <svg className="h-5 w-5 text-blue-400" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
-              <path strokeLinecap="round" strokeLinejoin="round" d="M21 21l-5.197-5.197m0 0A7.5 7.5 0 105.196 5.196a7.5 7.5 0 0010.607 10.607z" />
-            </svg>
-          </div>
-          <input
-            type="text"
-            placeholder="Search by designation or remark..."
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            className="w-full rounded-lg border border-blue-200 bg-blue-50 py-2 pl-10 pr-4 text-sm text-blue-900 outline-none focus:ring-2 focus:ring-cyan-500"
-          />
-        </div>
-        <SearchableSelect
-          value={statusFilter}
-          onChange={(e) => setStatusFilter(e.target.value)}
-          className="rounded-lg border border-blue-200 bg-blue-50 py-2 px-4 text-sm text-blue-900 outline-none focus:ring-2 focus:ring-cyan-500 min-w-[150px]"
-        >
-          <option value="All">All Status</option>
-          <option value="Active">Active</option>
-          <option value="Inactive">Inactive</option>
-        </SearchableSelect>
-      </div>
+      <StatusTiles
+        tabs={TABS}
+        tab={tab}
+        onTab={setTab}
+        count={(t) => (firstLoad ? null : counts[t])}
+        label={(t) => (t === "All" ? "All designations" : t === "Void" ? "Voided" : t)}
+        tone={(t) => (t === "All" ? "indigo" : t === "Active" ? "emerald" : t === "Void" ? "rose" : "slate")}
+      />
 
-      <div className="bg-white rounded-2xl border border-blue-200 overflow-hidden shadow-sm flex-1 flex flex-col">
-        {isLoading ? (
-          <div className="flex h-48 items-center justify-center">
-            <div className="h-8 w-8 animate-spin rounded-full border-4 border-blue-200 border-t-cyan-600" />
+      <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
+        <SearchBar
+          value={search}
+          onChange={setSearch}
+          placeholder="Search by designation or remark..."
+          refreshing={loading && rows.length > 0}
+          hasFilters={hasFilters}
+          onClear={clearFilters}
+        />
+
+        {firstLoad ? (
+          <LoadingBlock label="Loading designations..." />
+        ) : error ? (
+          <div>
+            <ErrorBlock message={error} />
+            <div className="px-4 pb-4">
+              <button type="button" onClick={load} className={buttonClass("secondary", "md")}>
+                Retry
+              </button>
+            </div>
           </div>
-        ) : errorMsg ? (
-          <div className="flex flex-col items-center justify-center flex-1 gap-2 p-6 text-center">
-            <svg className="h-10 w-10 text-rose-500" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
-              <path strokeLinecap="round" strokeLinejoin="round" d="M12 9v3.75m9-.75a9 9 0 11-18 0 9 9 0 0118 0zm-9 3.75h.008v.008H12v-.008z" />
-            </svg>
-            <p className="font-semibold text-blue-900 ">Error loading designation profiles</p>
-            <p className="text-sm text-blue-500 ">{errorMsg}</p>
-            <button onClick={loadData} className="mt-2 text-sm font-semibold text-cyan-600 hover:text-cyan-500 cursor-pointer">
-              Try again
-            </button>
-          </div>
-        ) : filteredItems.length === 0 ? (
-          <div className="flex flex-col items-center justify-center flex-1 p-6 text-center">
-            <svg className="h-12 w-12 text-blue-300 " fill="none" stroke="currentColor" strokeWidth="1.5" viewBox="0 0 24 24">
-              <path strokeLinecap="round" strokeLinejoin="round" d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10" />
-            </svg>
-            <p className="mt-3 font-semibold text-blue-900 ">No designation profiles found</p>
-            <p className="text-sm text-blue-500 mt-1">
-              {searchQuery || statusFilter !== "All" ? "No matches for your criteria." : "Create your first Designation Profile to begin."}
-            </p>
-          </div>
+        ) : visible.length === 0 ? (
+          hasFilters ? (
+            <EmptyState
+              icon={SearchX}
+              tone="slate"
+              title="No designations match these filters"
+              action={
+                <button type="button" onClick={clearFilters} className={buttonClass("secondary", "md")}>
+                  Clear filters
+                </button>
+              }
+            />
+          ) : (
+            <EmptyState icon={Briefcase} title="No designations yet." description="Add the job titles you assign to employees." action={addButton} />
+          )
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse min-w-[800px]">
+          <div className={`overflow-x-auto transition-opacity ${loading ? "opacity-60" : ""}`}>
+            <table className="w-full whitespace-nowrap text-left text-[13px]">
               <thead>
-                <tr className="border-b border-blue-200 bg-blue-50 text-xs font-bold uppercase tracking-wider text-blue-500 ">
-                  <th className="px-6 py-4 w-16">SN</th>
-                  <th className="px-6 py-4">Designation</th>
-                  <th className="px-6 py-4">Remark</th>
-                  <th className="px-6 py-4">Created By</th>
-                  <th className="px-6 py-4">Created Date</th>
-                  <th className="px-6 py-4">Status</th>
-                  <th className="px-6 py-4 text-right">Actions</th>
+                <tr className="border-b border-slate-100 bg-slate-50/70 text-[11px] font-medium uppercase tracking-wide text-slate-500">
+                  <th className="py-2 pl-4 pr-3 font-medium">Status</th>
+                  <th className="px-3 py-2 font-medium">Designation</th>
+                  <th className="hidden px-3 py-2 font-medium lg:table-cell">Remark</th>
+                  <th className="px-3 py-2 text-center font-medium">Employees</th>
+                  <th className="hidden px-3 py-2 text-center font-medium sm:table-cell" title="Sub processes this designation may run in the terminal">
+                    Processes
+                  </th>
+                  <th className="px-4 py-2 text-right font-medium">Actions</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-blue-200 ">
-                {filteredItems.map((item, index) => (
-                  <tr
-                    key={item.id}
-                    className="group hover:bg-blue-50 :bg-blue-800/30 transition-colors"
-                  >
-                    <td className="px-6 py-4 text-sm text-blue-500 ">
-                      {index + 1}
-                    </td>
-                    <td className="px-6 py-4 text-sm font-bold text-blue-900 whitespace-nowrap">
-                      {item.designation}
-                    </td>
-                    <td className="px-6 py-4 text-sm text-blue-700 ">
-                      {item.remark || "-"}
-                    </td>
-                    <td className="px-6 py-4 text-sm text-blue-700 ">
-                      {item.createdBy || "-"}
-                    </td>
-                    <td className="px-6 py-4 text-sm text-blue-700 ">
-                      {item.createdAt ? new Date(item.createdAt).toLocaleString('en-GB', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : "-"}
-                    </td>
-                    <td className="px-6 py-4">
-                      <div className="relative inline-block">
-                        <SearchableSelect
-                          value={item.status}
-                          onChange={() => handleToggleStatus(item.id)}
-                          disabled={isPending}
-                          className={`inline-flex items-center gap-1.5 rounded-full pl-3 pr-7 py-1 text-xs font-bold border appearance-none cursor-pointer outline-none transition-colors ${
-                            item.status === "Active"
-                              ? "bg-emerald-50 text-emerald-700 border-emerald-200 focus:ring-2 focus:ring-emerald-500/20 "
-                              : "bg-blue-100 text-blue-600 border-blue-200 focus:ring-2 focus:ring-blue-500/20 "
-                          }`}
-                        >
-                          <option value="Active">Active</option>
-                          <option value="Inactive">Inactive</option>
-                        </SearchableSelect>
-                        <div className="pointer-events-none absolute inset-y-0 right-0 flex items-center pr-2.5">
-                          <svg className={`h-3.5 w-3.5 ${item.status === "Active" ? "text-emerald-600 " : "text-blue-500 "}`} viewBox="0 0 20 20" fill="currentColor">
-                            <path fillRule="evenodd" d="M5.23 7.21a.75.75 0 011.06.02L10 11.168l3.71-3.938a.75.75 0 111.08 1.04l-4.25 4.5a.75.75 0 01-1.08 0l-4.25-4.5a.75.75 0 01.02-1.06z" clipRule="evenodd" />
-                          </svg>
-                        </div>
-                      </div>
-                    </td>
-                    <td className="px-6 py-4 text-right">
-                      <div className="flex items-center justify-end gap-2">
+              <tbody className="divide-y divide-slate-100">
+                {visible.map((r) => {
+                  const muted = r.voided || r.status !== "Active";
+                  return (
+                    <tr key={r.id} className={`group transition-colors hover:bg-indigo-50/40 ${r.voided ? "opacity-70" : ""}`}>
+                      <td className="py-2 pl-4 pr-3">{r.voided ? <Badge tone="rose" dot>Void</Badge> : <StatusBadge status={r.status} />}</td>
+                      <td className="px-3 py-2">
                         <Link
-                          href={`/dashboard/master-profile/designation/${item.id}/edit`}
-                          className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-blue-200 text-blue-500 hover:text-blue-950 hover:bg-blue-100 hover:border-blue-300 transition-all duration-150"
-                          title="Edit Profile"
+                          href={`${DESIGNATION_BASE}/${r.id}/edit`}
+                          className={`font-medium hover:text-indigo-700 hover:underline ${muted ? "text-slate-500" : "text-slate-800"} ${r.voided ? "line-through" : ""}`}
                         >
-                          <svg className="h-4.5 w-4.5 text-[18px] block" width="1em" height="1em" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z" />
-                          </svg>
+                          {r.designation}
                         </Link>
-                        <button
-                          type="button"
-                          onClick={() => handleDelete(item.id)}
-                          disabled={isPending}
-                          className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-blue-200 text-rose-500 hover:text-white hover:bg-rose-500 hover:border-rose-600 transition-all duration-150 cursor-pointer disabled:opacity-50"
-                          title="Delete Profile"
-                        >
-                          <svg className="h-4.5 w-4.5 text-[18px] block" width="1em" height="1em" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
-                          </svg>
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                ))}
+                      </td>
+                      <td className="hidden max-w-[320px] px-3 py-2 lg:table-cell">
+                        <span className="block truncate text-xs text-slate-600" title={r.remark ?? ""}>
+                          {r.remark || <span className="text-slate-300">—</span>}
+                        </span>
+                      </td>
+                      <td className="px-3 py-2 text-center">
+                        <CountPill n={r.employees} />
+                      </td>
+                      <td className="hidden px-3 py-2 text-center sm:table-cell">
+                        <CountPill n={r.processes} />
+                      </td>
+                      <td className="px-4 py-2 text-right">
+                        {r.voided ? (
+                          <Link href={`${DESIGNATION_BASE}/${r.id}/edit`} className={buttonClass("ghost", "sm")}>
+                            View
+                          </Link>
+                        ) : (
+                          <div className="flex items-center justify-end gap-1.5 lg:opacity-75 lg:group-hover:opacity-100">
+                            <Link href={`${DESIGNATION_BASE}/${r.id}/edit`} className={buttonClass("secondary", "sm")}>
+                              <Pencil size={12} /> Edit
+                            </Link>
+                            <button
+                              type="button"
+                              onClick={() => toggle(r)}
+                              disabled={busyId === r.id}
+                              className={buttonClass(r.status === "Active" ? "warn" : "success", "sm")}
+                              title={r.status === "Active" ? "Deactivate" : "Activate"}
+                            >
+                              <Power size={12} />
+                              <span className="hidden sm:inline">{r.status === "Active" ? "Deactivate" : "Activate"}</span>
+                            </button>
+                            <button type="button" onClick={() => voidRow(r)} disabled={busyId === r.id} className={buttonClass("danger", "sm")} title="Void">
+                              <Ban size={12} />
+                              <span className="hidden sm:inline">Void</span>
+                            </button>
+                          </div>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
         )}
       </div>
+
+      {!error && rows.length > 0 && (
+        <p className="px-1 text-[11px] text-slate-400">
+          Showing <span className="font-medium tabular-nums text-slate-600">{visible.length}</span> of{" "}
+          <span className="font-medium tabular-nums text-slate-600">{rows.length}</span> designations
+        </p>
+      )}
     </div>
+  );
+}
+
+function CountPill({ n }: { n: number }) {
+  return (
+    <span
+      className={`inline-flex min-w-7 justify-center rounded-full px-1.5 py-0.5 text-[11px] font-semibold tabular-nums ring-1 ring-inset ${
+        n ? "bg-indigo-50 text-indigo-700 ring-indigo-600/15" : "bg-slate-50 text-slate-400 ring-slate-500/10"
+      }`}
+    >
+      {n}
+    </span>
   );
 }

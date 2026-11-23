@@ -46,6 +46,18 @@ const SOURCES: Partial<Record<DocType, { rows: () => Promise<{ no: string | null
         r.map((x) => ({ no: x.invoiceNo })),
       ),
   },
+  CREDIT_NOTE: {
+    rows: () =>
+      prisma.invoice.findMany({ where: { invoiceType: 'Credit Note' }, select: { invoiceNo: true } }).then((r) =>
+        r.map((x) => ({ no: x.invoiceNo })),
+      ),
+  },
+  DEBIT_NOTE: {
+    rows: () =>
+      prisma.invoice.findMany({ where: { invoiceType: 'Debit Note' }, select: { invoiceNo: true } }).then((r) =>
+        r.map((x) => ({ no: x.invoiceNo })),
+      ),
+  },
   RECEIPT: {
     rows: () =>
       prisma.receipt.findMany({ select: { receiptNo: true } }).then((r) =>
@@ -114,6 +126,18 @@ const SOURCES: Partial<Record<DocType, { rows: () => Promise<{ no: string | null
     rows: () =>
       prisma.materialConsumption.findMany({ select: { mcNo: true } }).then((r) =>
         r.map((x) => ({ no: x.mcNo })),
+      ),
+  },
+  JOB_WORK_INWARD: {
+    rows: () =>
+      prisma.jobWorkInward.findMany({ select: { jwiNo: true } }).then((r) =>
+        r.map((x) => ({ no: x.jwiNo })),
+      ),
+  },
+  JOB_WORK_RETURN: {
+    rows: () =>
+      prisma.jobWorkReturn.findMany({ select: { jwrNo: true } }).then((r) =>
+        r.map((x) => ({ no: x.jwrNo })),
       ),
   },
 };

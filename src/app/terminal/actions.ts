@@ -1,11 +1,14 @@
 "use server";
+import { workOrderHref } from "@/lib/work-order-url";
 
 import { prisma } from "@/lib/prisma";
 import { auth } from "@/lib/auth";
 import { revalidatePath } from "next/cache";
-import { computeGating, isRolePermitted, isStageQcCleared, type GateRow } from "@/lib/routing-gating";
+import { computeGating, isDesignationPermitted, isStageQcCleared, type GateRow } from "@/lib/routing-gating";
 
 import { RecordStatus } from "@/lib/status";
+import { closedSheetMinutes } from "@/lib/timesheet-time";
+import { subconReceipt } from "@/lib/subcon-receipt";
 // ──────────────────────────────────────────────────────────────────────────────
 // Lookup work order + active employees + machine lists
 // ──────────────────────────────────────────────────────────────────────────────
@@ -21,7 +24,7 @@ export async function lookupWorkOrder(woNo: string) {
             orderBy: { sequence: "asc" },
             include: {
               mainProcess: true,
-              routingProcess: { include: { allowedRoles: { select: { id: true } } } },
+              routingProcess: { include: { allowedDesignations: { select: { designation: true } } } },
               // Stage QC gate (see isStageQcCleared); employee + timeOut show who has the step picked.
               productionTimesheets: {
                 select: { timeOut: true, completedQty: true, qcStatus: true, employeeId: true, employee: { select: { name: true } } },
@@ -48,7 +51,7 @@ export async function getTerminalSupportData() {
         where: {
           status: RecordStatus.Active
         },
-        select: { id: true, name: true, code: true, roleProfileId: true },
+        select: { id: true, name: true, code: true, designation: true },
         orderBy: { name: "asc" },
       }),
       prisma.machineProfile.findMany({
@@ -172,10 +175,10 @@ export async function scanIn(input: { workOrderNo: string; inProcessId: string; 
       return { success: false, error: "This process has already been completed." };
     }
 
-    // ── Sequence + role enforcement ─────────────────────────────────────────
+    // ── Sequence + designation enforcement ─────────────────────────────────────────
     // Processes run strictly serial across the whole work order. Load every
     // routing row for this WO, compute the gate, and reject scanning into a
-    // locked (future) or role-restricted step. Completed rows stay scannable
+    // locked (future) or designation-restricted step. Completed rows stay scannable
     // for rework.
     const allRows = await prisma.routingProcess.findMany({
       where: { inProcess: { workOrderNo: input.workOrderNo } },
@@ -186,7 +189,7 @@ export async function scanIn(input: { workOrderNo: string; inProcessId: string; 
         mainProcessId: true,
         inProcess: { select: { sn: true } },
         mainProcess: true,
-        routingProcess: { select: { allowedRoles: { select: { id: true } } } },
+        routingProcess: { select: { allowedDesignations: { select: { designation: true } } } },
         productionTimesheets: { select: { timeOut: true, completedQty: true, qcStatus: true } },
       },
     });
@@ -196,15 +199,15 @@ export async function scanIn(input: { workOrderNo: string; inProcessId: string; 
       sequence: r.sequence,
       status: r.status,
       mainProcessId: r.mainProcessId,
-      allowedRoleIds: (r.routingProcess?.allowedRoles ?? []).map((x: any) => x.id),
+      allowedDesignations: (r.routingProcess?.allowedDesignations ?? []).map((x: any) => x.designation),
       qcCleared: isStageQcCleared(wo.stageQc, r.status, r.productionTimesheets),
     }));
 
     const employee = await prisma.employee.findUnique({
       where: { id: input.employeeId },
-      select: { roleProfileId: true },
+      select: { designation: true },
     });
-    const gated = computeGating(gateRows, employee?.roleProfileId);
+    const gated = computeGating(gateRows, employee?.designation);
     const targetGate = gated.find((g) => g.id === target!.id);
 
     if (targetGate?.locked) {
@@ -216,20 +219,25 @@ export async function scanIn(input: { workOrderNo: string; inProcessId: string; 
           : "This process is locked — earlier routing processes must be completed first.",
       };
     }
-    const targetAllowedRoleIds = gateRows.find((g) => g.id === target!.id)?.allowedRoleIds ?? [];
-    if (!isRolePermitted(targetAllowedRoleIds, employee?.roleProfileId)) {
+    const targetAllowed = gateRows.find((g) => g.id === target!.id)?.allowedDesignations ?? [];
+    if (!isDesignationPermitted(targetAllowed, employee?.designation)) {
       return {
         success: false,
-        error: "Your role is not permitted to run this process.",
+        error: "Your designation is not permitted to run this process.",
       };
     }
     // Assignment does not restrict who may run a step: the current step is open to every operator
-    // whose role is permitted, and the first one to pick it claims it (below).
+    // whose designation is permitted, and the first one to pick it claims it (below).
 
-    // Subcon gate
-    if (!target.fullyReceived) {
-      // Heuristic: only block when explicitly tagged subcon; for now allow.
-      // Subcon module will set fullyReceived when SRT completes.
+    // Subcon gate (docs/spec/subcon.md): an outsourced routing process can only start once
+    // all PO-Subcon quantity for it has come back on submitted Subcon Return Trackings.
+    // Checked live rather than from the stored flag so it can't go stale.
+    const subcon = await subconReceipt(prisma, target.id);
+    if (subcon.ordered > 0 && !subcon.fullyReceived) {
+      return {
+        success: false,
+        error: `This process is outsourced — waiting for the subcon to return all ${subcon.ordered} (${subcon.returned} returned so far on Subcon Return Tracking).`,
+      };
     }
 
     // Prevent duplicate open scan by the same employee on the same row
@@ -295,7 +303,7 @@ export async function scanIn(input: { workOrderNo: string; inProcessId: string; 
     }
 
     revalidatePath("/terminal");
-    revalidatePath(`/dashboard/production/work-order/${wo.workOrderNo}`);
+    revalidatePath(workOrderHref(wo.workOrderNo));
     return { success: true, timesheetId: ts.id, routingProcessId: target.id, routingSn: target.sn };
   } catch (err: any) {
     console.error("scanIn:", err);
@@ -308,7 +316,7 @@ export async function scanIn(input: { workOrderNo: string; inProcessId: string; 
 async function getSignedInEmployee() {
   const user = (await auth())?.user;
   if (!user) return null;
-  const select = { id: true, roleProfileId: true } as const;
+  const select = { id: true, designation: true } as const;
   let emp = user.employeeId ? await prisma.employee.findUnique({ where: { id: user.employeeId }, select }) : null;
   if (!emp && user.email) emp = await prisma.employee.findFirst({ where: { email: user.email }, select });
   return { user, emp, isAdmin: user.role === "ADMIN" };
@@ -428,9 +436,9 @@ export async function getCompletedSessions(query: CompletedSessionsQuery = {}) {
  * Work the signed-in operator can start right now, so they can tap it instead of scanning or typing.
  *
  * It is the current (serial front) step of every Proceed/WIP work order whose routing process allows
- * the operator's role — the same sequence + role gate `scanIn` enforces — minus steps another operator has
- * already picked and steps this operator already has running. An admin with no linked employee is not
- * role-filtered and sees every current step.
+ * the operator's designation — the same sequence + designation gate `scanIn` enforces — minus steps another
+ * operator has already picked and steps this operator already has running. An admin with no linked employee
+ * is not designation-filtered and sees every current step.
  */
 export async function getAvailableSessions() {
   try {
@@ -468,7 +476,7 @@ export async function getAvailableSessions() {
                 assignedEmployeeId: true,
                 targetCompletionDate: true,
                 mainProcess: { select: { process: true } },
-                routingProcess: { select: { routingProcess: true, allowedRoles: { select: { id: true } } } },
+                routingProcess: { select: { routingProcess: true, allowedDesignations: { select: { designation: true } } } },
                 productionTimesheets: { select: { completedQty: true, timeOut: true, qcStatus: true } },
               },
             },
@@ -494,13 +502,13 @@ export async function getAvailableSessions() {
         sequence: rp.sequence,
         status: rp.status,
         mainProcessId: rp.mainProcessId,
-        allowedRoleIds: (rp.routingProcess?.allowedRoles ?? []).map((r) => r.id),
+        allowedDesignations: (rp.routingProcess?.allowedDesignations ?? []).map((d) => d.designation),
         qcCleared: isStageQcCleared(wo.stageQc, rp.status, rp.productionTimesheets),
       }));
 
-      for (const g of computeGating(gateRows, emp?.roleProfileId)) {
+      for (const g of computeGating(gateRows, emp?.designation)) {
         if (!g.available) continue;
-        if (emp ? !g.permitted : false) continue; // role gate (admin without an employee skips it)
+        if (emp ? !g.permitted : false) continue; // designation gate (admin without an employee skips it)
         const found = flat.find((f) => f.rp.id === g.id);
         if (!found) continue;
         const { ip, rp } = found;
@@ -547,7 +555,7 @@ export async function togglePauseSession(timesheetId: string) {
       // Resume: calculate idle time
       const now = new Date();
       const idleMs = now.getTime() - (ts.lastPauseTime?.getTime() || now.getTime());
-      const idleMinutes = idleMs / 60000;
+      const idleMinutes = Math.round((Math.max(0, idleMs) / 60000) * 100) / 100;
       
       await prisma.productionTimesheet.update({
         where: { id: timesheetId },
@@ -610,6 +618,8 @@ export async function getTerminalActiveSessions(employeeId?: string) {
     where: {
       timeOut: null,
       ...(employeeId ? { employeeId } : {}),
+      // Scan-ins left open on a cancelled/voided WO are not workable sessions.
+      routingProcess: { inProcess: { workOrder: { status: { notIn: ["Cancelled", "Void"] } } } },
     },
     include: {
       employee: { select: { id: true, name: true, code: true } },
@@ -774,8 +784,8 @@ export async function scanOut(payload: ScanOutPayload) {
     }
 
     const timeOut = new Date();
-    const totalMinutes =
-      ts.timeIn ? Number(((timeOut.getTime() - ts.timeIn.getTime()) / 60000).toFixed(2)) : null;
+    // Worked time only: paused (idle) time is excluded, including a pause still open now.
+    const { totalMinutes, totalIdleMinutes } = closedSheetMinutes(ts, timeOut);
 
     // Close the timesheet
     await prisma.productionTimesheet.update({
@@ -783,6 +793,9 @@ export async function scanOut(payload: ScanOutPayload) {
       data: {
         timeOut,
         totalMinutes,
+        totalIdleMinutes,
+        isPaused: false,
+        lastPauseTime: null,
         completedQty: payload.completedQty,
         rejectedQty: payload.rejectedQty || null,
         rejectReason: payload.rejectReason || null,
@@ -894,9 +907,9 @@ export async function scanOut(payload: ScanOutPayload) {
     await checkAndCompleteRoutingProcess(ts.routingProcessId);
 
     revalidatePath("/terminal");
-    revalidatePath(`/dashboard/production/work-order/${wo.workOrderNo}`);
-    revalidatePath(`/dashboard/production/work-order/${wo.workOrderNo}/routing`);
-    revalidatePath(`/dashboard/production/work-order/${wo.workOrderNo}/timesheets`);
+    revalidatePath(workOrderHref(wo.workOrderNo));
+    revalidatePath(workOrderHref(wo.workOrderNo, "/routing"));
+    revalidatePath(workOrderHref(wo.workOrderNo, "/timesheets"));
     return { success: true };
   } catch (err: any) {
     console.error("scanOut:", err);
@@ -910,7 +923,7 @@ async function closeLeftoverSessions(routingProcessId: string, targetQty: number
   if (targetQty == null) return;
   const sheets = await prisma.productionTimesheet.findMany({
     where: { routingProcessId },
-    select: { id: true, timeIn: true, timeOut: true, completedQty: true },
+    select: { id: true, timeIn: true, timeOut: true, completedQty: true, totalIdleMinutes: true, isPaused: true, lastPauseTime: true },
   });
   const doneQty = sheets.reduce((sum, t) => sum + (t.completedQty ? Number(t.completedQty) : 0), 0);
   if (doneQty < targetQty) return;
@@ -921,7 +934,7 @@ async function closeLeftoverSessions(routingProcessId: string, targetQty: number
       where: { id: t.id },
       data: {
         timeOut,
-        totalMinutes: t.timeIn ? Number(((timeOut.getTime() - t.timeIn.getTime()) / 60000).toFixed(2)) : null,
+        ...closedSheetMinutes(t, timeOut),
         completedQty: 0,
         completed: true,
         isPaused: false,

@@ -199,7 +199,7 @@ export async function transitionReceipt(id: string, action: ReceiptAction) {
         data: {
           amountPaid: newAmountPaid,
           balanceDue: newBalanceDue,
-          status: invoicePaymentStatus(newAmountPaid.toNumber(), newBalanceDue.toNumber()),
+          status: invoicePaymentStatus(newAmountPaid.toNumber(), newBalanceDue.toNumber(), invoice.creditApplied),
         },
       });
       return receipt;
@@ -244,7 +244,7 @@ export async function transitionReceipt(id: string, action: ReceiptAction) {
         amountPaid: newAmountPaid,
         balanceDue: newBalanceDue,
         // Nothing left paid -> back to "Submitted".
-        status: invoicePaymentStatus(newAmountPaid.toNumber(), newBalanceDue.toNumber()),
+        status: invoicePaymentStatus(newAmountPaid.toNumber(), newBalanceDue.toNumber(), invoice.creditApplied),
       },
     });
     return receipt;

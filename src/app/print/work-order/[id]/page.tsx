@@ -1,3 +1,4 @@
+import { decodeRouteParam } from "@/lib/work-order-url";
 import { Fragment } from "react";
 import { prisma } from "@/lib/prisma";
 import { notFound } from "next/navigation";
@@ -30,6 +31,13 @@ function num(v: unknown) {
   return String(v);
 }
 
+// Minutes → "12.5" (max 2 decimals); idle minutes are stored unrounded.
+function mins(v: unknown) {
+  if (v === null || v === undefined || v === "") return "—";
+  const n = Number(v);
+  return Number.isFinite(n) ? String(Math.round(n * 100) / 100) : "—";
+}
+
 function txt(v: unknown) {
   if (v === null || v === undefined || v === "") return "—";
   return String(v);
@@ -56,7 +64,8 @@ function ParamGroup({ title, children }: { title: string; children: React.ReactN
 export default async function PrintWorkOrderPage(
   { params }: { params: Promise<{ id: string }> },
 ) {
-  const { id } = await params;
+  const { id: rawId } = await params;
+  const id = decodeRouteParam(rawId);
   const wo = await prisma.workOrder.findUnique({
     where: { workOrderNo: id },
     include: {
@@ -331,8 +340,8 @@ export default async function PrintWorkOrderPage(
                   <th>Employee</th>
                   <th>Time In</th>
                   <th>Time Out</th>
-                  <th className="num">Total Min</th>
-                  <th className="num">Idle Min</th>
+                  <th className="num">Worked Min</th>
+                  <th className="num">Paused Min</th>
                   <th className="ctr">Done</th>
                   <th className="num">Compl Qty</th>
                   <th className="num">Rej Qty</th>
@@ -352,8 +361,8 @@ export default async function PrintWorkOrderPage(
                     </td>
                     <td>{fmtDateTime(ts.timeIn)}</td>
                     <td>{fmtDateTime(ts.timeOut)}</td>
-                    <td className="num">{num(ts.totalMinutes)}</td>
-                    <td className="num">{num(ts.totalIdleMinutes)}</td>
+                    <td className="num">{mins(ts.totalMinutes)}</td>
+                    <td className="num">{mins(ts.totalIdleMinutes)}</td>
                     <td className="ctr">{ts.completed ? "Yes" : ts.isPaused ? "Paused" : "No"}</td>
                     <td className="num">{num(ts.completedQty)}</td>
                     <td className="num">{num(ts.rejectedQty)}</td>

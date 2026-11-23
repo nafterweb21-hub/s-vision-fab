@@ -136,7 +136,7 @@ export default function PoApprovalReview({ kind }: { kind: PoApprovalKind }) {
   const [contactPersonId, setContactPersonId] = useState("");
   const [supplierEmail, setSupplierEmail] = useState("");
   const [supplierTel, setSupplierTel] = useState("");
-  const [supplierFax, setSupplierFax] = useState("");
+  const [supplierGst, setSupplierGst] = useState("");
   const [supplierMobile, setSupplierMobile] = useState("");
   const [purchaserId, setPurchaserId] = useState("");
   const [currencyId, setCurrencyId] = useState("");
@@ -205,7 +205,7 @@ export default function PoApprovalReview({ kind }: { kind: PoApprovalKind }) {
         setContactPersonId(po.contactPersonId || "");
         setSupplierEmail(po.email || "");
         setSupplierTel(po.telNo || "");
-        setSupplierFax(po.faxNo || "");
+        setSupplierGst(po.supplierGst || "");
         setSupplierMobile(po.mobileNo || "");
         setPurchaserId(po.purchaserId);
         setCurrencyId(po.currencyId);
@@ -449,8 +449,8 @@ export default function PoApprovalReview({ kind }: { kind: PoApprovalKind }) {
                 <Field label="Supplier Tel No">
                   <ReadValue>{supplierTel}</ReadValue>
                 </Field>
-                <Field label="Supplier Fax No">
-                  <ReadValue>{supplierFax}</ReadValue>
+                <Field label="Supplier GST">
+                  <ReadValue>{supplierGst}</ReadValue>
                 </Field>
                 <Field label="Supplier Mobile No">
                   <ReadValue>{supplierMobile}</ReadValue>
@@ -551,7 +551,6 @@ export default function PoApprovalReview({ kind }: { kind: PoApprovalKind }) {
                         <th className="px-3 py-2 text-right font-medium">Qty</th>
                         <th className="px-3 py-2 text-right font-medium">Unit Price</th>
                         <th className="px-3 py-2 text-right font-medium">Amount</th>
-                        <th className="px-3 py-2 text-right font-medium">Conv</th>
                         <th className="px-3 py-2 text-left font-medium">Int UOM</th>
                         <th className="px-3 py-2 text-right font-medium">Int Qty</th>
                         <th className="px-3 py-2 text-left font-medium">Delivery Date</th>
@@ -601,7 +600,6 @@ export default function PoApprovalReview({ kind }: { kind: PoApprovalKind }) {
                             <td className="px-3 py-2 text-right tabular-nums text-slate-800">{it.quantity}</td>
                             <td className="px-3 py-2 text-right tabular-nums text-slate-800">{it.unitPrice}</td>
                             <td className="px-3 py-2 text-right font-semibold tabular-nums text-slate-900">{it.amount}</td>
-                            <td className="px-3 py-2 text-right tabular-nums text-slate-600">{it.conversion}</td>
                             <td className="px-3 py-2 text-slate-600">{uomName(it.internalUomId) || "—"}</td>
                             <td className="px-3 py-2 text-right tabular-nums text-slate-800">{it.internalQuantity}</td>
                             <td className="whitespace-nowrap px-3 py-2 text-slate-600">{fmtDate(it.deliveryDate)}</td>

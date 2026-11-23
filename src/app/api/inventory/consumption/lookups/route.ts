@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requirePermission } from "@/lib/authz";
-import { getStockAggregates, onHand } from "@/lib/stock-balance";
+import { getStockAggregates, onHand, onHandPieces } from "@/lib/stock-balance";
 
 import { RecordStatus } from "@/lib/status";
 /**
@@ -26,6 +26,7 @@ export async function GET() {
           itemType: true,
           unitCost: true,
           openingStock: true,
+          openingPieces: true,
           materialProfileId: true,
           materialProfile: { select: { partNo: true, description: true } },
           uom: { select: { uomName: true } },
@@ -56,6 +57,7 @@ export async function GET() {
       stockItems: stockRows.map((s) => {
         const agg = aggregates.get(s.materialProfileId);
         const opening = Number(s.openingStock);
+        const openingPieces = Number(s.openingPieces);
         return {
           id: s.id,
           code: s.materialProfile?.partNo ?? "",
@@ -65,6 +67,8 @@ export async function GET() {
           uomName: s.uom?.uomName ?? "",
           unitCost: Number(s.unitCost),
           onHand: agg ? onHand(agg, opening) : opening,
+          pieceUom: agg?.pieceUom || "PCS",
+          onHandPieces: agg ? onHandPieces(agg, openingPieces) : openingPieces,
         };
       }),
       workOrders: workOrders.map((w) => ({

@@ -1,4 +1,6 @@
 import { prisma } from "@/lib/prisma";
+import { getPrintSetting } from "@/lib/print-settings";
+import { amountInWords } from "@/lib/amount-in-words";
 import PoBillShipToPrint, { hasPoShipTo } from "../../purchase-order/PoBillShipToPrint";
 import { notFound } from "next/navigation";
 import PrintToolbar from "@/app/print/PrintToolbar";
@@ -50,7 +52,11 @@ export default async function PrintPurchaseOrderSubconPage(
 
   if (!po) notFound();
 
+  const settings = await getPrintSetting("purchase");
+
   const showShipTo = hasPoShipTo(po);
+  // Latest approver signs off: second tier if it ran, else first tier.
+  const approvedByName = po.secondApproverName || po.firstApproverName || po.approverName || "";
   const primarySupplierAddress = po.supplier?.addresses?.find((a) => a.isDefault)?.address || po.supplier?.addresses?.[0]?.address || "";
   
   return (
@@ -58,7 +64,7 @@ export default async function PrintPurchaseOrderSubconPage(
       <style>{`
         @page { size: A4 portrait; margin: 0; }
         body { margin: 0; padding: 0; background: #fff; color: #111; font-family: var(--print-font); }
-        .page { width: 210mm; min-height: 297mm; padding: 15mm 20mm; box-sizing: border-box; position: relative; font-size: 12px; }
+        .page { width: 210mm; min-height: 297mm; padding: 10mm; box-sizing: border-box; position: relative; font-size: 12px; }
         .dyn { color: #3b82f6; }
         
         .header-row { display: flex; justify-content: space-between; align-items: center; margin-bottom: 15px; }
@@ -70,6 +76,19 @@ export default async function PrintPurchaseOrderSubconPage(
         table.items-table { width: 100%; border-collapse: collapse; border: 1px solid #111; font-size: 11px; margin-top: 15px; }
         table.items-table > * > tr > th, table.items-table > * > tr > td { border: 1px solid #111; padding: 5px; }
         table.items-table th { color: #111; font-weight: bold; }
+
+        .frame { border: 1px solid #111; min-height: calc(297mm - 20mm); padding: 10px 12px; box-sizing: border-box; }
+        .party-box { border: 1px solid #111; display: flex; font-size: 11px; box-sizing: border-box; }
+        .party-box.stacked { flex-direction: column; }
+        .party-box > .vendor { padding: 6px 8px; flex: 1 1 60%; }
+        .party-box > .po-info { padding: 6px 8px; flex: 1 1 40%; border-left: 1px solid #111; }
+        .party-box.stacked > .po-info { border-left: 0; border-top: 1px solid #111; }
+        table.vendor-table { width: 100%; border-collapse: collapse; font-size: 11px; }
+        table.vendor-table td, table.vendor-table th { padding: 2px 4px; vertical-align: top; text-align: left; }
+        table.vendor-table th.vendor-head { font-weight: bold; padding-bottom: 4px; }
+        table.vendor-table td.vendor-label { width: 60px; font-weight: bold; white-space: nowrap; }
+        table.po-info-table { width: 100%; border-collapse: collapse; font-size: 11px; }
+        table.po-info-table td { padding: 2px 4px; vertical-align: top; }
         
         @media screen {
           body { background: #f1f1f1; }
@@ -78,12 +97,35 @@ export default async function PrintPurchaseOrderSubconPage(
           .print-actions button { padding: 10px 16px; font-size: 14px; font-weight: 600; background: #1e3a8a; color: #fff; border: 0; border-radius: 6px; cursor: pointer; box-shadow: 0 2px 4px rgba(0,0,0,0.1); }
           .print-actions button:hover { background: #1e40af; }
         }
-        @media print { .print-actions { display: none; } }
+        /* Layout table: the browser repeats its thead at the top of every printed page,
+           so the company header + PO details appear on each page. */
+        .print-layout { width: 100%; border-collapse: collapse; }
+        .print-layout > thead { display: table-header-group; }
+        .print-layout > thead > tr > td,
+        .print-layout > tbody > tr > td { padding: 0; vertical-align: top; }
+
+        @media print {
+          .print-actions { display: none; }
+          /* Margins come from @page so every printed page gets them, not just the first. */
+          @page { margin: 10mm; }
+          .page { width: auto; min-height: 0; padding: 0; }
+          /* Close the frame border at each page break instead of leaving it open. */
+          .frame { min-height: 276mm; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+          table.items-table > thead { display: table-header-group; }
+          table.items-table > tbody > tr { break-inside: avoid; }
+          table.items-table > tbody.summary-rows { break-inside: avoid; }
+          .sign-box { break-inside: avoid; }
+        }
       `}</style>
 
       <PrintToolbar doc="purchase-order-subcon" id={id} label="Print PO" />
 
       <div className="page">
+        <div className="frame">
+        <table className="print-layout">
+        <thead>
+        <tr>
+        <td>
         <div className="header-row">
           <div className="logo-box">
             <CompanyLogo src={po.company?.uploadUrl || ""} alt="COMPANY LOGO" style={{ maxHeight: "60px", maxWidth: "100%", objectFit: "contain" }} />
@@ -100,25 +142,37 @@ export default async function PrintPurchaseOrderSubconPage(
         <h1 className="title">PURCHASE ORDER - SUBCON</h1>
 
         <div style={{ display: 'flex', alignItems: 'stretch', gap: '16px', marginBottom: '15px' }}>
-          <div style={{ width: showShipTo ? '50%' : '100%', border: '1px solid #111', padding: '6px 8px', boxSizing: 'border-box' }}>
-            <div style={{ marginBottom: '2px' }}>To :</div>
-            <div className="dyn font-bold" style={{ fontSize: '13px', marginBottom: '2px' }}>{po.supplier?.supplierName}</div>
-            <div className="dyn" style={{ whiteSpace: 'pre-wrap', marginBottom: '4px' }}>{primarySupplierAddress}</div>
-            <div style={{ marginBottom: '2px' }}>Attn : <span className="dyn">{po.contactPerson?.contactPersonName || "—"}</span></div>
-            <div style={{ display: 'flex', gap: '20px', marginBottom: '2px' }}>
-              <div>Tel : <span className="dyn">{po.telNo || "—"}</span></div>
-              <div>Fax : <span className="dyn">{po.faxNo || "—"}</span></div>
+          <div className={`party-box${showShipTo ? ' stacked' : ''}`} style={{ width: showShipTo ? '50%' : '100%' }}>
+            <div className="vendor">
+              <table className="vendor-table">
+                <tbody>
+                  <tr><th colSpan={2} className="vendor-head">Vendor Detail</th></tr>
+                  <tr>
+                    <td className="vendor-label">M/S</td>
+                    <td className="dyn" style={{ fontWeight: 'bold' }}>{po.supplier?.supplierName}</td>
+                  </tr>
+                  <tr>
+                    <td className="vendor-label">Address</td>
+                    <td className="dyn" style={{ whiteSpace: 'pre-wrap' }}>{primarySupplierAddress || "—"}</td>
+                  </tr>
+                  <tr><td className="vendor-label">GSTIN</td><td className="dyn">{po.supplierGst || "—"}</td></tr>
+                  <tr><td className="vendor-label">Attn</td><td className="dyn">{po.contactPerson?.contactPersonName || "—"}</td></tr>
+                  <tr><td className="vendor-label">Phone</td><td className="dyn">{po.telNo || po.mobileNo || "—"}</td></tr>
+                  <tr><td className="vendor-label">Email</td><td className="dyn">{po.email || "—"}</td></tr>
+                </tbody>
+              </table>
             </div>
-            <div>Email : <span className="dyn">{po.email || "—"}</span></div>
-
-            <table style={{ width: '100%', maxWidth: '320px', borderCollapse: 'collapse', fontSize: '11px', marginTop: '12px' }}>
-              <tbody>
-                <tr><td style={{ width: '35%', paddingBottom: '4px' }}>PO No</td><td style={{ width: '5%', paddingBottom: '4px' }}>:</td><td className="dyn" style={{ paddingBottom: '4px' }}>{po.poNo}</td></tr>
-                <tr><td style={{ paddingBottom: '4px' }}>Date</td><td style={{ paddingBottom: '4px' }}>:</td><td className="dyn" style={{ paddingBottom: '4px' }}>{fmtDate(po.date)}</td></tr>
-                <tr><td style={{ paddingBottom: '4px' }}>Purchaser</td><td style={{ paddingBottom: '4px' }}>:</td><td className="dyn" style={{ paddingBottom: '4px' }}>{po.purchaser?.name}</td></tr>
-                <tr><td style={{ paddingBottom: '4px' }}>Email</td><td style={{ paddingBottom: '4px' }}>:</td><td className="dyn" style={{ paddingBottom: '4px' }}>{po.purchaser?.email}</td></tr>
-              </tbody>
-            </table>
+            <div className="po-info">
+              <table className="po-info-table">
+                <tbody>
+                  <tr><td style={{ width: '90px' }}>PO No</td><td style={{ width: '10px' }}>:</td><td className="dyn">{po.poNo}</td></tr>
+                  <tr><td>Date</td><td>:</td><td className="dyn">{fmtDate(po.date)}</td></tr>
+                  <tr><td>Purchaser</td><td>:</td><td className="dyn">{po.purchaser?.name}</td></tr>
+                  <tr><td>Email</td><td>:</td><td className="dyn">{po.purchaser?.email}</td></tr>
+                  <tr><td>Payment Term</td><td>:</td><td className="dyn">{po.paymentTerm || "—"}</td></tr>
+                </tbody>
+              </table>
+            </div>
           </div>
 
           {showShipTo && (
@@ -127,6 +181,12 @@ export default async function PrintPurchaseOrderSubconPage(
             </div>
           )}
         </div>
+        </td>
+        </tr>
+        </thead>
+        <tbody>
+        <tr>
+        <td>
 
         <table className="items-table">
           <thead>
@@ -171,7 +231,8 @@ export default async function PrintPurchaseOrderSubconPage(
               </tr>
             ))}
           </tbody>
-          <tfoot>
+          {/* Summary is a plain tbody, not a tfoot: a tfoot repeats on every printed page. */}
+          <tbody className="summary-rows">
             <tr>
               <td colSpan={5} rowSpan={3} style={{ border: 'none', padding: '15px 10px 0 0', verticalAlign: 'top' }}>
                 <table style={{ width: '100%', borderCollapse: 'collapse', color: '#111' }}>
@@ -225,10 +286,15 @@ export default async function PrintPurchaseOrderSubconPage(
               </td>
               <td className="dyn" style={{ padding: '6px', textAlign: 'right', fontWeight: 'bold' }}>{formatNumber(po.amountAfterTax)}</td>
             </tr>
-          </tfoot>
+            <tr>
+              <td colSpan={9} style={{ padding: '6px', fontSize: '11px' }}>
+                Amount in words : <span className="dyn" style={{ fontWeight: 'bold' }}>{amountInWords(po.amountAfterTax, po.currency?.code)}</span>
+              </td>
+            </tr>
+          </tbody>
         </table>
 
-        <div style={{ border: '1px solid #111', padding: '15px', marginTop: '20px', minHeight: '130px', display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}>
+        <div className="sign-box" style={{ border: '1px solid #111', padding: '15px', marginTop: '20px', minHeight: '130px', display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}>
           <div>
             {po.company?.as9100RequirementNote && (
               <div style={{ fontSize: '9px', lineHeight: '1.4' }}>
@@ -245,14 +311,28 @@ export default async function PrintPurchaseOrderSubconPage(
             )}
           </div>
           
-          <div style={{ marginTop: '30px' }}>
-            <div style={{ textAlign: 'right', fontSize: '11px', marginBottom: '20px' }}>
-              Approved By : <span className="dyn">{po.purchaser?.name}</span>
-            </div>
-            <div style={{ textAlign: 'center', fontSize: '10px' }}>
-              This is computer-generated document. No signature is required.
+          <div style={{ marginTop: '30px', display: 'flex', justifyContent: 'flex-end' }}>
+            <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', width: '200px' }}>
+              <div style={{ fontSize: '11px', marginBottom: '10px', width: '100%', textAlign: 'center' }}>
+                Approved By : <span className="dyn" style={{ fontWeight: 'bold' }}>{approvedByName}</span>
+              </div>
+              {settings?.enableSignature && settings?.signatureUrl ? (
+                <img
+                  src={settings.signatureUrl.startsWith("/uploads") ? `/api${settings.signatureUrl}` : settings.signatureUrl}
+                  alt="Signature"
+                  style={{ maxHeight: `${settings.signatureHeight ?? 40}px`, marginBottom: "4px" }}
+                />
+              ) : (
+                <div style={{ height: `${settings?.signatureHeight ?? 40}px` }}></div>
+              )}
+              <div style={{ borderTop: '1px solid #111', width: '100%' }}></div>
             </div>
           </div>
+        </div>
+        </td>
+        </tr>
+        </tbody>
+        </table>
         </div>
       </div>
     </>

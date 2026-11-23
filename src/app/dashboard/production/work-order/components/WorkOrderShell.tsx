@@ -75,8 +75,14 @@ export default function WorkOrderShell({
 
   return (
     <div className="w-full space-y-4">
-      <div className="sticky top-0 z-20 -mx-1 overflow-hidden rounded-xl border border-slate-200 bg-white/90 shadow-[0_1px_3px_rgba(15,23,42,0.06)] backdrop-blur-md print:hidden">
-        <div className="h-0.5 bg-gradient-to-r from-indigo-500 via-indigo-500 to-violet-500" />
+      <div className="sticky top-0 z-20 -mx-1 rounded-xl border border-slate-200 shadow-[0_1px_3px_rgba(15,23,42,0.06)] print:hidden">
+        {/* The frosted background is its own layer. backdrop-filter and overflow-hidden on the
+            bar itself would make it the containing block for the fixed modals opened from
+            `actions`, clipping them to the bar. */}
+        <div aria-hidden className="absolute inset-0 -z-10 overflow-hidden rounded-[inherit] bg-white/90 backdrop-blur-md">
+          <div className="h-0.5 bg-gradient-to-r from-indigo-500 via-indigo-500 to-violet-500" />
+        </div>
+        <div className="h-0.5" />
         <div className="flex flex-col gap-2.5 px-4 pt-2.5 lg:flex-row lg:items-center lg:justify-between">
           <div className="min-w-0 space-y-1">
             <Link href={nav.backHref} className="inline-flex items-center gap-1 text-[11px] text-slate-500 hover:text-indigo-600">

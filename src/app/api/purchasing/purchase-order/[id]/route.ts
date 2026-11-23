@@ -119,6 +119,7 @@ export async function PUT(req: Request, { params }: { params: Promise<{ id: stri
           mobileNo: body.mobileNo || "",
           email: body.email || "",
           purchaserId: body.purchaserId,
+          paymentTerm: typeof body.paymentTerm === "string" ? body.paymentTerm.trim() || null : null,
           remark: body.remark || "",
         },
       });
@@ -142,8 +143,12 @@ export async function PUT(req: Request, { params }: { params: Promise<{ id: stri
           taxAmount: it.taxAmount || 0,
           conversion: Number(it.conversion) || 1,
           internalUomId: it.internalUomId || null,
-          // Spec: Internal Quantity = Qty × Conversion. Derived here, never trusted from the client.
-          internalQuantity: (Number(it.quantity) || 0) * (Number(it.conversion) || 1),
+          // Internal Quantity is entered independently of Qty (not derived from Qty × Conversion).
+          // Falls back to Qty × Conversion only when the caller omits it (e.g. subcon PO form).
+          internalQuantity:
+            it.internalQuantity === undefined || it.internalQuantity === null || it.internalQuantity === ""
+              ? (Number(it.quantity) || 0) * (Number(it.conversion) || 1)
+              : Number(it.internalQuantity) || 0,
           deliveryDate: it.deliveryDate ? new Date(it.deliveryDate) : new Date(),
           remark: it.remark || "",
           hsnCode: it.hsnCode || null,

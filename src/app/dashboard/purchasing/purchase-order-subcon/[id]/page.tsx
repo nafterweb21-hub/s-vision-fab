@@ -45,9 +45,11 @@ import {
 import { ApprovalStep, ReceiveTrack } from "@/components/purchasing/PoStatusPanels";
 import { poApprovalStage, poReceiveLabel, poReceiveTone, poStatusTone } from "../../purchase-order/po-status";
 type FormData = {
+  paymentTerms?: { id: string; name: string; days: number }[];
   companies: { id: string; companyName: string; allowPoForWo: boolean }[];
   customers: PoCustomer[];
   employees: { id: string; name: string; email: string; code: string }[];
+  purchasers?: { id: string; name: string; email: string; code: string }[];
   workOrders: {
     workOrderNo: string;
     jobDescription: string | null;
@@ -55,7 +57,7 @@ type FormData = {
     inProcesses: {
       routingProcesses: {
         id: string;
-        mainProcess: { id: string; process: string } | null;
+        mainProcess: { id: string; process: string; outsource?: boolean } | null;
         routingProcess: { id: string; routingProcess: string } | null;
       }[];
     }[];
@@ -83,6 +85,34 @@ type Item = {
   deliveryDate: string;
   remark: string;
 };
+
+const blankItem = (): Item => ({
+  woRoutingProcessId: "",
+  masterMainProcessId: "",
+  masterRoutingProcessId: "",
+  description: "",
+  hardness: "",
+  thickness: "",
+  poUomId: "",
+  quantity: "1.00",
+  unitPrice: "0.00",
+  amount: "0.00",
+  deliveryDate: new Date().toISOString().slice(0, 10),
+  remark: "",
+});
+
+// A line counts as filled once it has a process, description or a price. Defaults (qty 1,
+// today's date) and picking only a UOM don't make a line "used".
+const isBlankItem = (it: Item) =>
+  !it.id &&
+  !it.woRoutingProcessId &&
+  !it.masterMainProcessId &&
+  !it.masterRoutingProcessId &&
+  !it.description.trim() &&
+  !(it.hardness || "").trim() &&
+  !(it.thickness || "").trim() &&
+  !it.remark.trim() &&
+  !Number(it.unitPrice);
 
 type Meta = {
   poNo?: string;
@@ -116,9 +146,10 @@ export default function PurchaseOrderSubconEditPage() {
   const [contactPersonId, setContactPersonId] = useState("");
   const [supplierEmail, setSupplierEmail] = useState("");
   const [supplierTel, setSupplierTel] = useState("");
-  const [supplierFax, setSupplierFax] = useState("");
+  const [supplierGst, setSupplierGst] = useState("");
   const [supplierMobile, setSupplierMobile] = useState("");
   const [purchaserId, setPurchaserId] = useState("");
+  const [paymentTerm, setPaymentTerm] = useState("");
   const [currencyId, setCurrencyId] = useState("");
   const [exchangeRate, setExchangeRate] = useState("1.00");
   const [taxTypeId, setTaxTypeId] = useState("");
@@ -163,9 +194,10 @@ export default function PurchaseOrderSubconEditPage() {
           setContactPersonId(po.contactPersonId || "");
           setSupplierEmail(po.email || "");
           setSupplierTel(po.telNo || "");
-          setSupplierFax(po.faxNo || "");
+          setSupplierGst(po.supplierGst || "");
           setSupplierMobile(po.mobileNo || "");
           setPurchaserId(po.purchaserId);
+          setPaymentTerm(po.paymentTerm || "");
           setCurrencyId(po.currencyId);
           setExchangeRate(Number(po.exchangeRate || 1).toFixed(4));
           setTaxTypeId(po.taxTypeId);
@@ -195,27 +227,14 @@ export default function PurchaseOrderSubconEditPage() {
         } else {
           // Defaults
           if (fd.companies?.length > 0) setCompanyId(fd.companies[0].id);
-          if (fd.employees?.length > 0) setPurchaserId(fd.employees[0].id);
+          if (fd.currentEmployeeId) setPurchaserId(fd.currentEmployeeId);
           const defCurr = fd.currencies?.find((c: any) => c.isDefault);
           if (defCurr) {
             setCurrencyId(defCurr.id);
             setExchangeRate(Number(defCurr.exchangeRate).toFixed(4));
           }
           // Add default empty item
-          setItems([{
-            woRoutingProcessId: "",
-            masterMainProcessId: "",
-            masterRoutingProcessId: "",
-            description: "",
-            hardness: "",
-            thickness: "",
-            poUomId: "",
-            quantity: "1.00",
-            unitPrice: "0.00",
-            amount: "0.00",
-            deliveryDate: new Date().toISOString().slice(0, 10),
-            remark: "",
-          }]);
+          setItems([blankItem()]);
         }
       } catch (e: any) {
         setError(e.message);
@@ -231,13 +250,13 @@ export default function PurchaseOrderSubconEditPage() {
   const selectedWorkOrder = useMemo(() => data?.workOrders?.find(w => w.workOrderNo === workOrderNo), [data, workOrderNo]);
   const woRoutingProcesses = useMemo(() => {
     if (!selectedWorkOrder) return [];
-    // A subcon PO only buys outsourced work, so offer just the WO's processes under the
-    // "Outsources" main process (there is no separate outsource flag; it is identified by name).
+    // If the WO has processes under main processes flagged "Outsources" (Main Process Profile
+    // toggle), offer only those; otherwise offer every process of the WO.
     // Processes already chosen on a line stay listed so older saved POs still show them.
     const chosen = new Set(items.map(it => it.woRoutingProcessId).filter(Boolean));
-    return selectedWorkOrder.inProcesses
-      .flatMap(ip => ip.routingProcesses)
-      .filter(rp => /outsourc/i.test(rp.mainProcess?.process || "") || chosen.has(rp.id));
+    const all = selectedWorkOrder.inProcesses.flatMap(ip => ip.routingProcesses);
+    if (!all.some(rp => rp.mainProcess?.outsource)) return all;
+    return all.filter(rp => rp.mainProcess?.outsource || chosen.has(rp.id));
   }, [selectedWorkOrder, items]);
 
   const selectedSupplier = useMemo(() => data?.suppliers?.find((s) => s.id === supplierId) || null, [data, supplierId]);
@@ -250,13 +269,13 @@ export default function PurchaseOrderSubconEditPage() {
         setContactPersonId(def.id);
         setSupplierEmail(def.email || "");
         setSupplierTel(def.telNo || "");
-        setSupplierFax(def.faxNo || "");
+        setSupplierGst(def.faxNo || "");
         setSupplierMobile(def.mobileNo || "");
       } else {
         setContactPersonId("");
         setSupplierEmail("");
         setSupplierTel("");
-        setSupplierFax("");
+        setSupplierGst("");
         setSupplierMobile("");
       }
     }
@@ -268,7 +287,7 @@ export default function PurchaseOrderSubconEditPage() {
     if (c) {
       setSupplierEmail(c.email || "");
       setSupplierTel(c.telNo || "");
-      setSupplierFax(c.faxNo || "");
+      setSupplierGst(c.faxNo || "");
       setSupplierMobile(c.mobileNo || "");
     }
   };
@@ -290,25 +309,13 @@ export default function PurchaseOrderSubconEditPage() {
   };
 
   function updateItem(idx: number, patch: Partial<Item>) {
-    setItems((cur) =>
-      cur.map((it, i) => {
+    setItems((cur) => {
+      const next = cur.map((it, i) => {
         if (i !== idx) return it;
 
         const updated = { ...it, ...patch };
 
-        // Auto-populate description if process selected
-        if (patch.woRoutingProcessId && patch.woRoutingProcessId !== it.woRoutingProcessId) {
-          const proc = woRoutingProcesses.find(rp => rp.id === patch.woRoutingProcessId);
-          if (proc) {
-            updated.description = `${proc.mainProcess?.process || ""} - ${proc.routingProcess?.routingProcess || ""}`;
-          }
-        }
-        if (patch.masterRoutingProcessId && patch.masterRoutingProcessId !== it.masterRoutingProcessId) {
-          const mProc = data?.processProfiles?.find(p => p.id === patch.masterRoutingProcessId);
-          if (mProc) {
-            updated.description = mProc.routingProcess;
-          }
-        }
+        // Description is an optional note: the selected main/routing process already names the work.
 
         // Recalculations
         if (patch.quantity || patch.unitPrice) {
@@ -318,8 +325,12 @@ export default function PurchaseOrderSubconEditPage() {
         }
 
         return updated;
-      }),
-    );
+      });
+      // Filling the last line opens a fresh blank line below it, so the user
+      // never has to click "Add Item" between entries.
+      if (idx === next.length - 1 && !isBlankItem(next[idx])) next.push(blankItem());
+      return next;
+    });
   }
 
   useEffect(() => {
@@ -340,23 +351,7 @@ export default function PurchaseOrderSubconEditPage() {
   }, [items, taxRate, currencyId, data]);
 
   function addItem() {
-    setItems((cur) => [
-      ...cur,
-      {
-        woRoutingProcessId: "",
-        masterMainProcessId: "",
-        masterRoutingProcessId: "",
-        description: "",
-        hardness: "",
-        thickness: "",
-        poUomId: "",
-        quantity: "1.00",
-        unitPrice: "0.00",
-        amount: "0.00",
-        deliveryDate: new Date().toISOString().slice(0, 10),
-        remark: "",
-      },
-    ]);
+    setItems((cur) => [...cur, blankItem()]);
   }
 
   function removeItem(idx: number) {
@@ -372,10 +367,12 @@ export default function PurchaseOrderSubconEditPage() {
     if (!purchaserId) return setError("Purchaser is required");
     if (!currencyId) return setError("Currency is required");
     if (!taxTypeId) return setError("Tax is required");
-    if (!items.length) return setError("At least one item is required");
+    // Drop untouched blank lines (e.g. the auto-added trailing row) before validating/saving.
+    const lines = items.filter((it) => !isBlankItem(it));
+    if (!lines.length) return setError("At least one item is required");
 
-    for (let i = 0; i < items.length; i++) {
-      const it = items[i];
+    for (let i = 0; i < lines.length; i++) {
+      const it = lines[i];
       const ln = i + 1;
       
       if (workOrderNo && !it.woRoutingProcessId) {
@@ -383,9 +380,6 @@ export default function PurchaseOrderSubconEditPage() {
       }
       if (!workOrderNo && (!it.masterMainProcessId || !it.masterRoutingProcessId)) {
         return setError(`Line ${ln}: Main Process and Routing Process are required`);
-      }
-      if (!it.description.trim()) {
-        return setError(`Line ${ln}: Description is required`);
       }
       if (!it.poUomId) {
         return setError(`Line ${ln}: PO UOM is required`);
@@ -402,10 +396,11 @@ export default function PurchaseOrderSubconEditPage() {
         date,
         workOrderNo: workOrderNo || null,
         purchaserId,
+        paymentTerm: paymentTerm.trim() || null,
         contactPersonId: contactPersonId || null,
         email: supplierEmail,
         telNo: supplierTel,
-        faxNo: supplierFax,
+        supplierGst: supplierGst || null,
         mobileNo: supplierMobile,
         currencyId,
         exchangeRate: Number(exchangeRate),
@@ -415,7 +410,7 @@ export default function PurchaseOrderSubconEditPage() {
         taxAmount: Number(taxAmount),
         amountAfterTax: Number(amountAfterTax),
         remark,
-        items: items.map((it) => ({
+        items: lines.map((it) => ({
           id: it.id,
           woRoutingProcessId: workOrderNo ? it.woRoutingProcessId : null,
           masterMainProcessId: !workOrderNo ? it.masterMainProcessId : null,
@@ -474,7 +469,8 @@ export default function PurchaseOrderSubconEditPage() {
   const curCode = currency?.code || "";
   const tax = data?.taxes?.find((t) => t.id === taxTypeId);
   const taxLabel = tax ? `${tax.taxType} (${Number(taxRate)}%)` : `Tax ${Number(taxRate)}%`;
-  const deliveryBy = items
+  const filledItems = items.filter((it) => !isBlankItem(it));
+  const deliveryBy = filledItems
     .map((it) => it.deliveryDate)
     .filter(Boolean)
     .sort()[0];
@@ -605,12 +601,38 @@ export default function PurchaseOrderSubconEditPage() {
                   className={selectTriggerClass}
                 >
                   <option value="">— Select —</option>
-                  {data?.employees?.map((e) => (
+                  {[
+                    ...(data?.purchasers ?? []),
+                    // Keep an existing PO's purchaser visible even if their designation changed.
+                    ...(data?.employees ?? []).filter(
+                      (e) => e.id === purchaserId && !data?.purchasers?.some((p) => p.id === e.id),
+                    ),
+                  ].map((e) => (
                     <option key={e.id} value={e.id}>
                       {e.name} ({e.code})
                     </option>
                   ))}
                 </SearchableSelect>
+              </Field>
+
+              <Field label="Payment Term">
+                <input
+                  type="text"
+                  value={paymentTerm}
+                  disabled={readOnly}
+                  onChange={(e) => setPaymentTerm(e.target.value)}
+                  className={inputClass}
+                  list="subcon-po-payment-term-options"
+                  autoComplete="off"
+                  placeholder="Select or type a payment term"
+                />
+                <datalist id="subcon-po-payment-term-options">
+                  {(data?.paymentTerms ?? []).map((t) => (
+                    <option key={t.id} value={t.name}>
+                      {t.days} days
+                    </option>
+                  ))}
+                </datalist>
               </Field>
 
               <Field
@@ -747,12 +769,12 @@ export default function PurchaseOrderSubconEditPage() {
                   />
                 </Field>
 
-                <Field label="Supplier Fax No">
+                <Field label="Supplier GST">
                   <input
                     type="text"
-                    value={supplierFax}
+                    value={supplierGst}
                     disabled={readOnly}
-                    onChange={(e) => setSupplierFax(e.target.value)}
+                    onChange={(e) => setSupplierGst(e.target.value)}
                     className={`${inputClass} tabular-nums`}
                   />
                 </Field>
@@ -784,9 +806,9 @@ export default function PurchaseOrderSubconEditPage() {
             title={
               <span className="inline-flex items-center gap-1.5">
                 Purchase Order Subcon Items
-                {items.length > 0 && (
+                {filledItems.length > 0 && (
                   <span className="rounded-full bg-amber-50 px-1.5 text-[11px] font-semibold tabular-nums text-amber-700 ring-1 ring-inset ring-amber-600/15">
-                    {items.length}
+                    {filledItems.length}
                   </span>
                 )}
               </span>
@@ -907,7 +929,7 @@ export default function PurchaseOrderSubconEditPage() {
                               disabled={readOnly}
                               onChange={(e) => updateItem(idx, { description: e.target.value })}
                               className={lineTextareaClass}
-                              placeholder="Description"
+                              placeholder="Description (optional)"
                             />
                           </div>
                         </td>
@@ -1018,7 +1040,7 @@ export default function PurchaseOrderSubconEditPage() {
                   <tfoot className="border-t border-slate-200 bg-slate-50/70 text-[13px]">
                     <tr>
                       <td colSpan={4} className="py-2 pl-3 pr-1.5 text-[11px] font-medium uppercase tracking-wide text-slate-500">
-                        {items.length} line{items.length === 1 ? "" : "s"}
+                        {filledItems.length} line{filledItems.length === 1 ? "" : "s"}
                       </td>
                       <td className="px-3.5 py-2 text-right font-semibold tabular-nums text-slate-900">{amountBeforeTax}</td>
                       <td colSpan={readOnly ? 1 : 2} />
@@ -1095,7 +1117,7 @@ export default function PurchaseOrderSubconEditPage() {
             <dl className="space-y-2 px-4 py-3 text-[13px]">
               <div className="flex items-center justify-between gap-3">
                 <dt className="text-slate-400">Lines</dt>
-                <dd className="tabular-nums text-slate-200">{items.length}</dd>
+                <dd className="tabular-nums text-slate-200">{filledItems.length}</dd>
               </div>
               <div className="flex items-center justify-between gap-3">
                 <dt className="text-slate-400">Amount Before Tax</dt>

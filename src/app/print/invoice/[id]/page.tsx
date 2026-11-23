@@ -1,4 +1,5 @@
 import { prisma } from "@/lib/prisma";
+import { getPrintSetting } from "@/lib/print-settings";
 import { notFound } from "next/navigation";
 import PrintToolbar from "@/app/print/PrintToolbar";
 import EInvoiceQr from "./EInvoiceQr";
@@ -116,6 +117,7 @@ export default async function PrintInvoicePage(
       paymentTerm: true,
       company: true,
       deliveryOrders: { include: { deliveryOrder: true } },
+      originalInvoice: { select: { invoiceNo: true, invoiceDate: true } },
       billTo: true,
       shipTo: true,
     },
@@ -123,7 +125,7 @@ export default async function PrintInvoicePage(
   if (!inv) notFound();
 
   const company = inv.company || await prisma.companyProfile.findFirst({ where: { status: "Active" } });
-  const settings = await prisma.generalSetting.findFirst();
+  const settings = await getPrintSetting("finance");
   
   const totalQty = inv.items.reduce((sum, item) => sum + Number(item.quantity || 0), 0);
   const uomName = inv.items.length > 0 && inv.items[0].uom ? inv.items[0].uom.uomName : "PCS";
@@ -614,11 +616,19 @@ export default async function PrintInvoicePage(
               <table className="dispatch-table">
                 <tbody>
                   <tr>
-                    <td>Invoice No.</td>
+                    <td>{inv.originalInvoice ? "Note No." : "Invoice No."}</td>
                     <td className="font-bold">{inv.invoiceNo?.split("-R")[0]}</td>
-                    <td>Invoice Date</td>
+                    <td>{inv.originalInvoice ? "Note Date" : "Invoice Date"}</td>
                     <td>{fmtDate(inv.invoiceDate)}</td>
                   </tr>
+                  {inv.originalInvoice && (
+                    <tr>
+                      <td>Against Inv. No.</td>
+                      <td className="font-bold">{inv.originalInvoice.invoiceNo?.split("-R")[0]}</td>
+                      <td>Inv. Date</td>
+                      <td>{fmtDate(inv.originalInvoice.invoiceDate)}</td>
+                    </tr>
+                  )}
                   <tr>
                     <td>P.O. No.</td>
                     <td>{inv.poNo || "-"}</td>
@@ -907,8 +917,13 @@ export default async function PrintInvoicePage(
                     <img 
                       src={settings.signatureUrl.startsWith("/uploads") ? `/api${settings.signatureUrl}` : settings.signatureUrl} 
                       alt="Signature" 
-                      style={{ maxHeight: "40px", margin: "0 auto 4px auto", mixBlendMode: "multiply" }} 
+                      style={{ maxHeight: `${settings.signatureHeight ?? 40}px`, margin: "0 auto 4px auto", mixBlendMode: "multiply" }} 
                     />
+                  )}
+                  {settings?.enableDirectorName && settings?.directorName?.trim() && (
+                    <div style={{ fontSize: "11px", fontWeight: "bold", paddingBottom: "1px" }}>
+                      {settings.directorName.trim()}
+                    </div>
                   )}
                   <div style={{ fontSize: "9px", fontWeight: "bold", paddingBottom: "4px" }}>
                     Authorised Signatory

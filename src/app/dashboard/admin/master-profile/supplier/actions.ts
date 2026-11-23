@@ -44,11 +44,12 @@ export async function getSupplierCodePreview() {
 export async function getSupplierProfiles() {
   try {
     const suppliers = await prisma.supplierProfile.findMany({
+      where: { status: { not: "Void" } },
       include: {
         _count: {
           select: {
-            contactPersons: true,
-            addresses: true,
+            contactPersons: { where: { status: { not: "Void" } } },
+            addresses: { where: { status: { not: "Void" } } },
           },
         },
       },
@@ -65,11 +66,11 @@ export async function getSupplierDetail(id: string) {
     const supplier = await prisma.supplierProfile.findUnique({
       where: { id },
       include: {
-        contactPersons: { orderBy: { createdAt: "asc" } },
-        addresses: { orderBy: { createdAt: "asc" } },
+        contactPersons: { where: { status: { not: "Void" } }, orderBy: { createdAt: "asc" } },
+        addresses: { where: { status: { not: "Void" } }, orderBy: { createdAt: "asc" } },
       },
     });
-    if (!supplier) return { success: false, error: "Supplier not found." };
+    if (!supplier || supplier.status === "Void") return { success: false, error: "Supplier not found." };
     return { success: true, data: supplier };
   } catch (error: any) {
     return { success: false, error: error.message };
@@ -188,6 +189,7 @@ export async function toggleSupplierStatus(id: string) {
   try {
     const supplier = await prisma.supplierProfile.findUnique({ where: { id } });
     if (!supplier) return { success: false, error: "Supplier not found." };
+    if (supplier.status === "Void") return { success: false, error: "A voided supplier cannot be reactivated." };
     await prisma.supplierProfile.update({
       where: { id },
       data: { status: supplier.status === "Active" ? "Inactive" : "Active" },
@@ -199,9 +201,13 @@ export async function toggleSupplierStatus(id: string) {
   }
 }
 
+/** Voids the supplier (cross-cutting rule: no DELETE, void only). Contacts and addresses are kept for audit. */
 export async function deleteSupplierProfile(id: string) {
   try {
-    await prisma.supplierProfile.delete({ where: { id } });
+    const supplier = await prisma.supplierProfile.findUnique({ where: { id } });
+    if (!supplier) return { success: false, error: "Supplier not found." };
+    if (supplier.status === "Void") return { success: false, error: "Supplier is already void." };
+    await prisma.supplierProfile.update({ where: { id }, data: { status: "Void" } });
     revalidatePath(REVALIDATE_PATH);
     return { success: true };
   } catch (error: any) {
@@ -215,7 +221,7 @@ export async function deleteSupplierProfile(id: string) {
 
 export async function addContactPerson(supplierId: string, input: ContactPersonInput) {
   try {
-    const count = await prisma.supplierContactPerson.count({ where: { supplierId } });
+    const count = await prisma.supplierContactPerson.count({ where: { supplierId, status: { not: "Void" } } });
     const isFirst = count === 0;
     const shouldBeDefault = isFirst || !!input.isDefault;
 
@@ -270,6 +276,7 @@ export async function toggleContactPersonStatus(id: string) {
   try {
     const contact = await prisma.supplierContactPerson.findUnique({ where: { id } });
     if (!contact) return { success: false, error: "Contact person not found." };
+    if (contact.status === "Void") return { success: false, error: "A voided contact cannot be reactivated." };
     await prisma.supplierContactPerson.update({
       where: { id },
       data: { status: contact.status === "Active" ? "Inactive" : "Active" },
@@ -303,12 +310,13 @@ export async function deleteContactPerson(id: string) {
     const contact = await prisma.supplierContactPerson.findUnique({ where: { id } });
     if (!contact) return { success: false, error: "Contact person not found." };
 
-    await prisma.supplierContactPerson.delete({ where: { id } });
+    // Void instead of hard delete (no DELETE, void only).
+    await prisma.supplierContactPerson.update({ where: { id }, data: { status: "Void", isDefault: false } });
 
-    // If deleted was default, promote the next one
+    // If the voided one was default, promote the next active one
     if (contact.isDefault) {
       const next = await prisma.supplierContactPerson.findFirst({
-        where: { supplierId: contact.supplierId },
+        where: { supplierId: contact.supplierId, status: "Active" },
         orderBy: { createdAt: "asc" },
       });
       if (next) {
@@ -331,7 +339,7 @@ export async function deleteContactPerson(id: string) {
 
 export async function addAddress(supplierId: string, input: AddressInput) {
   try {
-    const count = await prisma.supplierAddress.count({ where: { supplierId } });
+    const count = await prisma.supplierAddress.count({ where: { supplierId, status: { not: "Void" } } });
     const isFirst = count === 0;
     const shouldBeDefault = isFirst || !!input.isDefault;
 
@@ -374,6 +382,7 @@ export async function toggleAddressStatus(id: string) {
   try {
     const addr = await prisma.supplierAddress.findUnique({ where: { id } });
     if (!addr) return { success: false, error: "Address not found." };
+    if (addr.status === "Void") return { success: false, error: "A voided address cannot be reactivated." };
     await prisma.supplierAddress.update({
       where: { id },
       data: { status: addr.status === "Active" ? "Inactive" : "Active" },
@@ -407,12 +416,13 @@ export async function deleteAddress(id: string) {
     const addr = await prisma.supplierAddress.findUnique({ where: { id } });
     if (!addr) return { success: false, error: "Address not found." };
 
-    await prisma.supplierAddress.delete({ where: { id } });
+    // Void instead of hard delete (no DELETE, void only).
+    await prisma.supplierAddress.update({ where: { id }, data: { status: "Void", isDefault: false } });
 
-    // If deleted was default, promote the next one
+    // If the voided one was default, promote the next active one
     if (addr.isDefault) {
       const next = await prisma.supplierAddress.findFirst({
-        where: { supplierId: addr.supplierId },
+        where: { supplierId: addr.supplierId, status: "Active" },
         orderBy: { createdAt: "asc" },
       });
       if (next) {

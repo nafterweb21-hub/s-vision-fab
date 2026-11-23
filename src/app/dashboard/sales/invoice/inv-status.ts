@@ -109,6 +109,8 @@ export function invoiceDocLabel(invoiceType: string | null | undefined): string 
  * on the server and mirrored by the Void buttons in the list and the form.
  * `activeReceiptCount` is the number of non-void receipts (Draft or Confirmed);
  * when omitted, `inv._count.receipts` is used if the row was loaded with it.
+ * `inv._count.notes` (non-void, latest-revision credit / debit notes) and
+ * `inv.creditApplied` block it too.
  * `docType` (an invoiceType such as "Credit Note") picks the wording; it defaults
  * to `inv.invoiceType`, and anything that is not a note reads "invoice".
  * Never auto-cancels the IRN or reverses receipts: the user does that first.
@@ -120,6 +122,10 @@ export function invoiceVoidBlockReason(inv: any, activeReceiptCount?: number, do
   if (s === "Void") return `This ${label} is already void.`;
   if (s === "Old Version") return "An old version cannot be voided; void the latest revision instead.";
   if (hasActiveIrn(inv)) return "Cancel the e-invoice (IRN) first.";
+  // Active credit / debit notes reference this invoice (`_count.notes` when loaded with it).
+  if (label === "invoice" && (Number(inv?._count?.notes ?? 0) > 0 || (Number(inv?.creditApplied) || 0) > 0)) {
+    return `Credit or debit notes are raised against this ${label}. Void them first.`;
+  }
   const receipts = activeReceiptCount ?? Number(inv?._count?.receipts ?? 0);
   if ((Number(inv.amountPaid) || 0) > 0 || isPaymentStatus(inv.status) || receipts > 0) {
     return `Payments are recorded against this ${label}. Void or reverse its receipts first.`;

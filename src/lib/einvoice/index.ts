@@ -47,6 +47,10 @@ export function collectEInvoiceIssues(input: {
     issues.push("Cannot determine the seller's state code from the company GSTIN.");
   }
 
+  if ((invoice?.invoiceType === "Credit Note" || invoice?.invoiceType === "Debit Note") && !invoice?.originalInvoice?.invoiceNo) {
+    issues.push("A credit / debit note must reference its original invoice (edit the note and pick it).");
+  }
+
   if (!invoice?.items?.length) {
     issues.push("Invoice has no line items.");
   } else {

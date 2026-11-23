@@ -1,698 +1,433 @@
 "use client";
-import { SearchableSelect } from "@/components/SearchableSelect";
-import { toast as hotToast } from "react-hot-toast";
 
-import { useEffect, useState, useMemo } from "react";
-import {
-  Search,
-  Plus,
-  Power,
-  Loader2,
-  Check,
-  AlertCircle,
-  X,
-  ChevronLeft,
-  ChevronRight,
-  ArrowUpDown,
-  Landmark,
-  ArrowLeft,
-  Edit2,
-} from "lucide-react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
+import toast from "react-hot-toast";
+import { ArrowLeft, Ban, Landmark, Loader2, Pencil, Plus, Power, Save, SearchX, StickyNote } from "lucide-react";
+import { Badge, Card, EmptyState, Field, StatusBadge, buttonClass, inputClass, textareaClass } from "@/components/form-ui";
+import { ErrorBlock, LoadingBlock, SearchBar, StatusTiles } from "@/components/purchasing/DocListParts";
+import { FormError } from "@/components/master-profile/ProfileParts";
+import { customConfirm } from "@/lib/customConfirm";
 
-interface BankItem {
+type BankItem = {
   id: string;
   bankName: string;
   accountName: string;
   accountNo: string;
+  /** Holds the IFSC code (printed as "IFSC" on invoices). */
   swiftCode: string | null;
+  /** Holds the branch name. */
   branchCode: string | null;
   remark: string | null;
-  status: "Active" | "Inactive";
+  status: string;
   createdAt: string;
   updatedAt: string;
-}
+};
 
-type SortKey = "bankName_asc" | "bankName_desc" | "createdAt_desc" | "createdAt_asc";
-type StatusFilter = "All" | "Active" | "Inactive";
-type ViewMode = "list" | "add" | "edit" | "view";
+type FormState = { bankName: string; accountName: string; accountNo: string; swiftCode: string; branchCode: string; remark: string };
 
-const PAGE_SIZE = 10;
-
-const SORT_OPTIONS: { value: SortKey; label: string }[] = [
-  { value: "createdAt_desc", label: "Newest First" },
-  { value: "createdAt_asc",  label: "Oldest First" },
-  { value: "bankName_asc",   label: "Name A → Z" },
-  { value: "bankName_desc",  label: "Name Z → A" },
+const EMPTY: FormState = { bankName: "", accountName: "", accountNo: "", swiftCode: "", branchCode: "", remark: "" };
+const REQUIRED: [keyof FormState, string][] = [
+  ["bankName", "Bank Name"],
+  ["accountName", "Account Name"],
+  ["accountNo", "Account No"],
 ];
 
-function formatDate(iso: string) {
-  return new Date(iso).toLocaleDateString("en-GB", {
-    day: "2-digit",
-    month: "short",
-    year: "numeric",
-  });
+const TABS = ["All", "Active", "Inactive", "Void"] as const;
+type Tab = (typeof TABS)[number];
+
+const API = "/api/profiles/bank";
+
+const fmtDate = (iso: string) => new Date(iso).toLocaleDateString(undefined, { day: "2-digit", month: "short", year: "numeric" });
+
+function Breadcrumb({ current, onRoot }: { current?: string; onRoot?: () => void }) {
+  return (
+    <nav className="mb-0.5 flex items-center gap-1 text-[11px] text-slate-400">
+      <Link href="/dashboard" className="hover:text-slate-600">Dashboard</Link>
+      <span>/</span>
+      <span>Master Profiles</span>
+      <span>/</span>
+      {current ? (
+        <>
+          <button type="button" onClick={onRoot} className="hover:text-slate-600">Bank Profile</button>
+          <span>/</span>
+          <span className="text-slate-500">{current}</span>
+        </>
+      ) : (
+        <span className="text-slate-500">Bank Profile</span>
+      )}
+    </nav>
+  );
 }
 
 export default function BankProfilePage() {
-  const [items, setItems]       = useState<BankItem[]>([]);
-  const [loading, setLoading]   = useState(true);
-  const [errorMsg, setErrorMsg] = useState("");
+  const [items, setItems] = useState<BankItem[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [search, setSearch] = useState("");
+  const [tab, setTab] = useState<Tab>("All");
+  /** null = list; "new" = create form; a BankItem = edit form. */
+  const [editing, setEditing] = useState<BankItem | "new" | null>(null);
 
-  const [viewMode, setViewMode]     = useState<ViewMode>("list");
-  const [activeItem, setActiveItem] = useState<BankItem | null>(null);
-
-  const [search, setSearch]             = useState("");
-  const [statusFilter, setStatusFilter] = useState<StatusFilter>("All");
-  const [sortKey, setSortKey]           = useState<SortKey>("createdAt_desc");
-  const [page, setPage]                 = useState(1);
-
-  const [formBankName, setFormBankName] = useState("");
-  const [formAccountName, setFormAccountName] = useState("");
-  const [formAccountNo, setFormAccountNo] = useState("");
-  const [formSwiftCode, setFormSwiftCode] = useState("");
-  const [formBranchCode, setFormBranchCode] = useState("");
-  const [formRemark, setFormRemark] = useState("");
-  const [formStatus, setFormStatus]   = useState<"Active" | "Inactive">("Active");
-  const [submitting, setSubmitting]   = useState(false);
-  const [formError, setFormError]     = useState("");
-
-  const fetchItems = async () => {
+  const load = useCallback(async () => {
     setLoading(true);
-    setErrorMsg("");
+    setError(null);
     try {
-      const res = await fetch(`/api/profiles/bank?search=${encodeURIComponent(search)}`);
-      if (!res.ok) throw new Error("Failed to load Bank records");
-      const data: BankItem[] = await res.json();
-      setItems(data);
-      setPage(1);
-    } catch (e: unknown) {
-      setErrorMsg(e instanceof Error ? e.message : "Failed to load Bank records");
+      const res = await fetch(API);
+      if (!res.ok) throw new Error("Failed to load bank accounts.");
+      setItems(await res.json());
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to load bank accounts.");
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
 
   useEffect(() => {
-    fetchItems();
-  }, [search]);
+    void Promise.resolve().then(load);
+  }, [load]);
 
-  const filtered = useMemo(() => {
-    let list = [...items];
-    if (statusFilter !== "All") list = list.filter((i) => i.status === statusFilter);
-    list.sort((a, b) => {
-      switch (sortKey) {
-        case "bankName_asc":    return a.bankName.localeCompare(b.bankName);
-        case "bankName_desc":   return b.bankName.localeCompare(a.bankName);
-        case "createdAt_asc":  return new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime();
-        case "createdAt_desc": return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
+  const counts = useMemo(() => {
+    const c: Record<Tab, number> = { All: 0, Active: 0, Inactive: 0, Void: 0 };
+    for (const b of items) {
+      if (b.status === "Void") c.Void += 1;
+      else {
+        c.All += 1;
+        if (b.status === "Active") c.Active += 1;
+        else c.Inactive += 1;
       }
-    });
-    return list;
-  }, [items, statusFilter, sortKey]);
+    }
+    return c;
+  }, [items]);
 
-  const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
-  const pageItems  = filtered.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
-
-  useEffect(() => {
-    if (page > totalPages) setPage(totalPages);
-  }, [totalPages, page]);
-
-  const goList = () => { setViewMode("list"); setActiveItem(null); setFormError(""); };
-
-  const goAdd = () => {
-    setActiveItem(null);
-    setFormBankName("");
-    setFormAccountName("");
-    setFormAccountNo("");
-    setFormSwiftCode("");
-    setFormBranchCode("");
-    setFormRemark("");
-    setFormStatus("Active");
-    setFormError("");
-    setViewMode("add");
+  const q = search.trim().toLowerCase();
+  const visible = items
+    .filter((b) => (tab === "All" ? b.status !== "Void" : tab === "Inactive" ? b.status !== "Active" && b.status !== "Void" : b.status === tab))
+    .filter((b) => !q || [b.bankName, b.accountName, b.accountNo, b.swiftCode, b.branchCode].some((v) => (v || "").toLowerCase().includes(q)))
+    .sort((a, b) => a.bankName.localeCompare(b.bankName) || a.accountNo.localeCompare(b.accountNo));
+  const hasFilters = q !== "" || tab !== "All";
+  const clearFilters = () => {
+    setSearch("");
+    setTab("All");
   };
 
-  const goEdit = (item: BankItem) => {
-    setActiveItem(item);
-    setFormBankName(item.bankName);
-    setFormAccountName(item.accountName);
-    setFormAccountNo(item.accountNo);
-    setFormSwiftCode(item.swiftCode ?? "");
-    setFormBranchCode(item.branchCode ?? "");
-    setFormRemark(item.remark ?? "");
-    setFormStatus(item.status);
-    setFormError("");
-    setViewMode("edit");
-  };
-
-  const goView = (item: BankItem) => {
-    setActiveItem(item);
-    setViewMode("view");
-  };
-
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setSubmitting(true);
-    setFormError("");
-
-    const payload: any = {
-      bankName: formBankName.trim(),
-      accountName: formAccountName.trim(),
-      accountNo: formAccountNo.trim(),
-      swiftCode: formSwiftCode.trim() || null,
-      branchCode: formBranchCode.trim() || null,
-      remark: formRemark.trim() || null,
-      status:  formStatus,
-    };
-    if (viewMode === "edit" && activeItem) payload.id = activeItem.id;
-
+  const patchStatus = async (b: BankItem, body: Record<string, unknown>, done: string) => {
+    setBusyId(b.id);
     try {
-      const method = viewMode === "edit" ? "PUT" : "POST";
-      const res = await fetch("/api/profiles/bank", {
-        method,
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
-      });
-
-      if (!res.ok) {
-        const err = await res.json();
-        throw new Error(err.error || "Failed to save");
-      }
-
-      goList();
-      fetchItems();
-    } catch (err: unknown) {
-      setFormError(err instanceof Error ? err.message : "An error occurred");
+      const res = await fetch(API, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: b.id, ...body }) });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(json.error || "Failed to update status.");
+      setItems((prev) => prev.map((x) => (x.id === b.id ? { ...x, ...json } : x)));
+      toast.success(done);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to update status.");
     } finally {
-      setSubmitting(false);
+      setBusyId(null);
     }
   };
 
-  const handleToggleStatus = async (item: BankItem) => {
-    try {
-      const res = await fetch("/api/profiles/bank", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ id: item.id }),
-      });
-      if (!res.ok) {
-        const err = await res.json();
-        throw new Error(err.error || "Failed to toggle status");
-      }
-      fetchItems();
-    } catch (e: unknown) {
-      hotToast.error(e instanceof Error ? e.message : "An error occurred");
-    }
+  const toggle = (b: BankItem) => patchStatus(b, {}, `${b.bankName} ${b.accountNo} is now ${b.status === "Active" ? "Inactive" : "Active"}.`);
+  const voidBank = async (b: BankItem) => {
+    if (!(await customConfirm(`Void ${b.bankName} account ${b.accountNo}? It will no longer be offered on invoices or notes. This cannot be undone.`))) return;
+    void patchStatus(b, { status: "Void" }, `${b.bankName} ${b.accountNo} voided.`);
   };
 
-  const isForm = viewMode === "add" || viewMode === "edit";
-  const isView = viewMode === "view";
+  if (editing) {
+    return (
+      <BankForm
+        item={editing === "new" ? null : editing}
+        onCancel={() => setEditing(null)}
+        onSaved={(saved, isNew) => {
+          setItems((prev) => (isNew ? [saved, ...prev] : prev.map((x) => (x.id === saved.id ? saved : x))));
+          setEditing(null);
+        }}
+      />
+    );
+  }
 
-  const pageHeader = (
-    <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4 pb-6 border-b border-blue-200">
-      <div>
-        <div className="flex items-center gap-2 text-xs text-blue-400 font-semibold tracking-wider uppercase mb-1">
-          <Link href="/dashboard" className="hover:text-blue-600">Dashboard</Link>
-          <span>/</span>
-          <Link href="/dashboard/profiles" className="hover:text-blue-600">Profiles</Link>
-          <span>/</span>
-          {isForm || isView ? (
-            <>
-              <button onClick={goList} className="hover:text-blue-600">Bank Profile</button>
-              <span>/</span>
-              <span className="text-blue-500">
-                {viewMode === "add" ? "Add Bank" : viewMode === "edit" ? "Edit Bank" : "View Bank"}
-              </span>
-            </>
-          ) : (
-            <span className="text-blue-500">Bank Profile</span>
-          )}
-        </div>
-
-        <div className="flex items-center gap-3">
-          <div className="p-2 rounded-lg bg-violet-500/10 text-violet-500">
-            <Landmark size={20} />
-          </div>
-          <div>
-            <h2 className="text-2xl font-bold tracking-tight text-blue-900">
-              {viewMode === "add" ? "Add Bank" : viewMode === "edit" ? "Edit Bank" : "Bank Profile"}
-            </h2>
-            <p className="text-sm text-blue-500 mt-0.5">
-              {isForm
-                ? "Fill in the details below and click Save."
-                : "Manage Bank Accounts to be used for Invoices."}
-            </p>
-          </div>
-        </div>
-      </div>
-
-      {viewMode === "list" && (
-        <button
-          onClick={goAdd}
-          className="inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-semibold text-white bg-gradient-to-r from-violet-600 to-purple-600 hover:from-violet-500 hover:to-purple-500 rounded-lg shadow-md shadow-violet-500/20 active:scale-95 transition-all duration-200 shrink-0"
-        >
-          <Plus size={16} /> Add Bank
-        </button>
-      )}
-
-      {(isForm || isView) && (
-        <button
-          onClick={goList}
-          className="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-semibold text-blue-600 bg-white border border-blue-200 rounded-lg hover:bg-blue-100 transition-colors shrink-0"
-        >
-          <ArrowLeft size={16} /> Back to List
-        </button>
-      )}
-    </div>
+  const addButton = (
+    <button type="button" onClick={() => setEditing("new")} className={buttonClass("primary", "md")}>
+      <Plus size={14} /> New Bank Account
+    </button>
   );
-
-  if (isForm) {
-    return (
-      <div className="p-6 lg:p-8 space-y-6">
-        {pageHeader}
-
-        <div className="bg-white border border-blue-200 rounded-xl shadow-sm overflow-hidden">
-          <div className="px-6 py-4 border-b border-blue-100 bg-blue-50/60 flex items-center gap-3">
-            <div className="p-1.5 rounded-lg bg-violet-500/10 text-violet-500">
-              <Landmark size={15} />
-            </div>
-            <span className="font-semibold text-sm text-blue-700">
-              Bank Information
-            </span>
-          </div>
-
-          <form id="bank-form" onSubmit={handleSubmit} className="p-6 space-y-6">
-            {formError && (
-              <div className="p-3 bg-rose-50 text-rose-700 text-sm font-medium rounded-lg flex items-center gap-2 border border-rose-200">
-                <AlertCircle size={15} />
-                <span>{formError}</span>
-              </div>
-            )}
-
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-              <div className="space-y-2">
-                <label className="text-xs font-semibold uppercase tracking-wider text-blue-500 flex items-center gap-1">
-                  Bank Name <span className="text-rose-500">*</span>
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={formBankName}
-                  onChange={(e) => setFormBankName(e.target.value)}
-                  placeholder="e.g. DBS Bank Ltd"
-                  className="w-full px-3 py-2.5 text-sm bg-blue-50 border border-blue-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-violet-500/20 focus:border-violet-500 transition-colors"
-                />
-              </div>
-
-              <div className="space-y-2">
-                <label className="text-xs font-semibold uppercase tracking-wider text-blue-500 flex items-center gap-1">
-                  Account Name <span className="text-rose-500">*</span>
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={formAccountName}
-                  onChange={(e) => setFormAccountName(e.target.value)}
-                  placeholder="e.g. Vision One Pte Ltd"
-                  className="w-full px-3 py-2.5 text-sm bg-blue-50 border border-blue-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-violet-500/20 focus:border-violet-500 transition-colors"
-                />
-              </div>
-
-              <div className="space-y-2">
-                <label className="text-xs font-semibold uppercase tracking-wider text-blue-500 flex items-center gap-1">
-                  Account Number <span className="text-rose-500">*</span>
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={formAccountNo}
-                  onChange={(e) => setFormAccountNo(e.target.value)}
-                  placeholder="e.g. 123-456-789"
-                  className="w-full px-3 py-2.5 text-sm bg-blue-50 border border-blue-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-violet-500/20 focus:border-violet-500 transition-colors"
-                />
-              </div>
-
-              <div className="space-y-2">
-                <label className="text-xs font-semibold uppercase tracking-wider text-blue-500 flex items-center gap-1">
-                  IFSC Code
-                </label>
-                <input
-                  type="text"
-                  value={formSwiftCode}
-                  onChange={(e) => setFormSwiftCode(e.target.value)}
-                  placeholder="e.g. ICIC0007934"
-                  className="w-full px-3 py-2.5 text-sm bg-blue-50 border border-blue-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-violet-500/20 focus:border-violet-500 transition-colors"
-                />
-              </div>
-
-              <div className="space-y-2">
-                <label className="text-xs font-semibold uppercase tracking-wider text-blue-500 flex items-center gap-1">
-                  Branch Name
-                </label>
-                <input
-                  type="text"
-                  value={formBranchCode}
-                  onChange={(e) => setFormBranchCode(e.target.value)}
-                  placeholder="e.g. Ranipet Branch"
-                  className="w-full px-3 py-2.5 text-sm bg-blue-50 border border-blue-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-violet-500/20 focus:border-violet-500 transition-colors"
-                />
-              </div>
-
-              <div className="space-y-2">
-                <label className="text-xs font-semibold uppercase tracking-wider text-blue-500">
-                  Status
-                </label>
-                <SearchableSelect
-                  value={formStatus}
-                  onChange={(e) => setFormStatus(e.target.value as "Active" | "Inactive")}
-                  className="w-full px-3 py-2.5 text-sm bg-blue-50 border border-blue-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-violet-500/20 focus:border-violet-500 text-blue-700 transition-colors"
-                >
-                  <option value="Active">Active</option>
-                  <option value="Inactive">Deactive</option>
-                </SearchableSelect>
-              </div>
-            </div>
-
-            <div className="space-y-2">
-              <label className="text-xs font-semibold uppercase tracking-wider text-blue-500">
-                Remarks
-                <span className="ml-1.5 text-[10px] font-normal normal-case text-blue-400">(optional)</span>
-              </label>
-              <textarea
-                value={formRemark}
-                onChange={(e) => setFormRemark(e.target.value)}
-                placeholder="Optional description or notes about this bank profile..."
-                rows={3}
-                className="w-full px-3 py-2.5 text-sm bg-blue-50 border border-blue-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-violet-500/20 focus:border-violet-500 resize-none transition-colors"
-              />
-            </div>
-
-            <div className="flex items-center justify-end gap-3 pt-2 border-t border-blue-100">
-              <button
-                type="button"
-                onClick={goList}
-                className="px-5 py-2.5 text-sm font-semibold text-blue-600 bg-white border border-blue-200 rounded-lg hover:bg-blue-100 transition-colors"
-              >
-                Cancel
-              </button>
-              <button
-                type="submit"
-                form="bank-form"
-                disabled={submitting}
-                className="px-6 py-2.5 text-sm font-semibold text-white bg-gradient-to-r from-violet-600 to-purple-600 hover:from-violet-500 hover:to-purple-500 rounded-lg shadow-md shadow-violet-500/20 active:scale-95 transition-all duration-200 disabled:opacity-50 disabled:cursor-not-allowed inline-flex items-center gap-2"
-              >
-                {submitting ? (
-                  <><Loader2 size={14} className="animate-spin" /> Saving...</>
-                ) : (
-                  <><Check size={14} /> {viewMode === "edit" ? "Update Bank" : "Save Bank"}</>
-                )}
-              </button>
-            </div>
-          </form>
-        </div>
-      </div>
-    );
-  }
-
-  if (isView && activeItem) {
-    return (
-      <div className="p-6 lg:p-8 space-y-6">
-        {pageHeader}
-
-        <div className="bg-white border border-blue-200 rounded-xl shadow-sm overflow-hidden">
-          <div className="px-6 py-4 border-b border-blue-100 bg-blue-50/60 flex items-center justify-between">
-            <div className="flex items-center gap-3">
-              <div className="w-9 h-9 rounded-xl bg-violet-500/10 text-violet-500 flex items-center justify-center">
-                <Landmark size={17} />
-              </div>
-              <div>
-                <p className="font-bold text-base text-blue-900">{activeItem.bankName}</p>
-                <p className="text-xs text-blue-400">Bank Record — Read Only</p>
-              </div>
-            </div>
-            <span
-              className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold ${
-                activeItem.status === "Active"
-                  ? "bg-emerald-50 text-emerald-700"
-                  : "bg-blue-100 text-blue-600"
-              }`}
-            >
-              <span className={`w-1.5 h-1.5 rounded-full ${activeItem.status === "Active" ? "bg-emerald-500" : "bg-blue-400"}`} />
-              {activeItem.status === "Active" ? "Active" : "Deactive"}
-            </span>
-          </div>
-
-          <div className="p-6">
-            <dl className="grid grid-cols-1 sm:grid-cols-2 gap-6">
-              {[
-                { label: "Bank Name",      value: activeItem.bankName },
-                { label: "Account Name",   value: activeItem.accountName },
-                { label: "Account Number", value: activeItem.accountNo },
-                { label: "IFSC Code",      value: activeItem.swiftCode || "—" },
-                { label: "Branch Name",    value: activeItem.branchCode || "—" },
-                { label: "Status",         value: activeItem.status === "Active" ? "Active" : "Deactive" },
-                { label: "Created Date",   value: formatDate(activeItem.createdAt) },
-                { label: "Updated Date",   value: formatDate(activeItem.updatedAt) },
-              ].map(({ label, value }) => (
-                <div key={label} className="space-y-1">
-                  <dt className="text-[11px] font-bold uppercase tracking-wider text-blue-400">{label}</dt>
-                  <dd className="text-sm font-semibold text-blue-800">{value}</dd>
-                </div>
-              ))}
-
-              <div className="space-y-1 sm:col-span-2">
-                <dt className="text-[11px] font-bold uppercase tracking-wider text-blue-400">Remarks</dt>
-                <dd className="text-sm font-medium text-blue-600 leading-relaxed">
-                  {activeItem.remark || <span className="text-blue-300 italic">No remarks provided</span>}
-                </dd>
-              </div>
-            </dl>
-          </div>
-
-          <div className="px-6 pb-6 flex items-center gap-3">
-            <button
-              onClick={() => goEdit(activeItem)}
-              className="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-semibold text-white bg-gradient-to-r from-violet-600 to-purple-600 hover:from-violet-500 hover:to-purple-500 rounded-lg shadow-md shadow-violet-500/20 active:scale-95 transition-all duration-200"
-            >
-              <Edit2 size={14} /> Edit Bank
-            </button>
-            <button
-              onClick={goList}
-              className="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-semibold text-blue-600 bg-white border border-blue-200 rounded-lg hover:bg-blue-100 transition-colors"
-            >
-              <X size={14} /> Close
-            </button>
-          </div>
-        </div>
-      </div>
-    );
-  }
+  const firstLoad = loading && items.length === 0;
 
   return (
-    <div className="p-6 lg:p-8 space-y-6">
-      {pageHeader}
-
-      <div className="flex flex-col sm:flex-row sm:items-center gap-3 bg-white border border-blue-200 p-4 rounded-xl shadow-sm">
-        <div className="flex-1 relative">
-          <Search className="absolute left-3 top-2.5 h-4 w-4 text-blue-400" />
-          <input
-            type="text"
-            placeholder="Search bank name, account no..."
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            className="w-full pl-9 pr-4 py-2 text-sm bg-blue-50 border border-blue-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-violet-500/20 focus:border-violet-500 transition-colors"
-          />
+    <div className="space-y-4">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+        <div className="flex min-w-0 items-center gap-3">
+          <span className="hidden h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-indigo-600 to-violet-600 text-white shadow-sm shadow-indigo-600/20 sm:inline-flex">
+            <Landmark size={18} />
+          </span>
+          <div className="min-w-0">
+            <Breadcrumb />
+            <h1 className="text-lg font-semibold leading-tight text-slate-900">Bank Profile</h1>
+            <p className="text-xs text-slate-500">Bank accounts printed on invoices and debit / credit notes. Only active accounts are offered.</p>
+          </div>
         </div>
-
-        <div className="flex items-center gap-2">
-          <label className="text-xs font-semibold text-blue-500 uppercase tracking-wider shrink-0">Status</label>
-          <SearchableSelect
-            value={statusFilter}
-            onChange={(e) => { setStatusFilter(e.target.value as StatusFilter); setPage(1); }}
-            className="text-sm bg-blue-50 border border-blue-200 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-violet-500/20 focus:border-violet-500 text-blue-700"
-          >
-            <option value="All">All</option>
-            <option value="Active">Active</option>
-            <option value="Inactive">Deactive</option>
-          </SearchableSelect>
-        </div>
-
-        <div className="flex items-center gap-2">
-          <ArrowUpDown size={14} className="text-blue-400 shrink-0" />
-          <SearchableSelect
-            value={sortKey}
-            onChange={(e) => { setSortKey(e.target.value as SortKey); setPage(1); }}
-            className="text-sm bg-blue-50 border border-blue-200 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-violet-500/20 focus:border-violet-500 text-blue-700"
-          >
-            {SORT_OPTIONS.map((o) => (
-              <option key={o.value} value={o.value}>{o.label}</option>
-            ))}
-          </SearchableSelect>
-        </div>
+        {addButton}
       </div>
 
-      {loading ? (
-        <div className="h-64 flex flex-col items-center justify-center gap-2">
-          <Loader2 className="h-8 w-8 animate-spin text-violet-600" />
-          <p className="text-sm text-blue-500">Loading Bank records...</p>
-        </div>
-      ) : errorMsg ? (
-        <div className="bg-rose-50 border border-rose-200 rounded-xl p-6 flex items-center gap-3 text-rose-700">
-          <AlertCircle size={18} />
-          <p className="text-sm font-medium">{errorMsg}</p>
-        </div>
-      ) : filtered.length === 0 ? (
-        <div className="bg-white border border-blue-200 rounded-xl p-12 text-center shadow-sm">
-          <div className="mx-auto w-12 h-12 rounded-full bg-violet-500/10 flex items-center justify-center mb-4">
-            <Landmark size={22} className="text-violet-500" />
+      <StatusTiles
+        tabs={TABS}
+        tab={tab}
+        onTab={setTab}
+        count={(t) => (firstLoad ? null : counts[t])}
+        label={(t) => (t === "All" ? "All accounts" : t === "Void" ? "Voided" : t)}
+        tone={(t) => (t === "All" ? "indigo" : t === "Active" ? "emerald" : t === "Void" ? "rose" : "slate")}
+      />
+
+      <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
+        <SearchBar
+          value={search}
+          onChange={setSearch}
+          placeholder="Search by bank, account name, account no, IFSC or branch..."
+          refreshing={loading && items.length > 0}
+          hasFilters={hasFilters}
+          onClear={clearFilters}
+        />
+
+        {firstLoad ? (
+          <LoadingBlock label="Loading bank accounts..." />
+        ) : error ? (
+          <div>
+            <ErrorBlock message={error} />
+            <div className="px-4 pb-4">
+              <button type="button" onClick={load} className={buttonClass("secondary", "md")}>
+                Retry
+              </button>
+            </div>
           </div>
-          <p className="text-blue-600 font-semibold">
-            {search || statusFilter !== "All" ? "No Bank records match your filters." : "No Bank records yet."}
-          </p>
-          <p className="text-xs text-blue-400 mt-1">
-            {search || statusFilter !== "All"
-              ? "Try adjusting your search or filter."
-              : 'Click "Add Bank" to create your first record.'}
-          </p>
-        </div>
-      ) : (
-        <div className="bg-white border border-blue-200 rounded-xl overflow-hidden shadow-sm">
+        ) : visible.length === 0 ? (
+          hasFilters ? (
+            <EmptyState
+              icon={SearchX}
+              tone="slate"
+              title="No bank accounts match these filters"
+              action={
+                <button type="button" onClick={clearFilters} className={buttonClass("secondary", "md")}>
+                  Clear filters
+                </button>
+              }
+            />
+          ) : (
+            <EmptyState icon={Landmark} title="No bank accounts yet." description="Add the account customers should pay into." action={addButton} />
+          )
+        ) : (
           <div className="overflow-x-auto">
-            <table className="w-full border-collapse text-left text-sm text-blue-600">
-              <thead className="bg-blue-50 text-xs font-bold uppercase tracking-wider text-blue-500 border-b border-blue-200">
-                <tr>
-                  <th className="px-5 py-4">Bank & Account</th>
-                  <th className="px-5 py-4">IFSC / Branch</th>
-                  <th className="px-5 py-4">Status</th>
-                  <th className="px-5 py-4 text-right">Action</th>
+            <table className="w-full text-left text-[13px]">
+              <thead>
+                <tr className="border-b border-slate-100 bg-slate-50/70 text-[11px] font-medium uppercase tracking-wide text-slate-500">
+                  <th className="py-2 pl-4 pr-3 font-medium">Bank</th>
+                  <th className="px-3 py-2 font-medium">Account</th>
+                  <th className="hidden px-3 py-2 font-medium md:table-cell">IFSC / Branch</th>
+                  <th className="hidden px-3 py-2 font-medium lg:table-cell">Remark</th>
+                  <th className="px-3 py-2 font-medium">Status</th>
+                  <th className="px-4 py-2 text-right font-medium">Actions</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-blue-100">
-                {pageItems.map((item) => (
-                  <tr key={item.id} className="hover:bg-blue-50/50 transition-colors group">
-                    <td className="px-5 py-4">
-                      <button
-                        onClick={() => goEdit(item)}
-                        className="inline-flex items-start gap-2.5 text-left group/name"
-                        title="Click to edit"
-                      >
-                        <span className="w-8 h-8 rounded-lg bg-violet-500/10 text-violet-600 flex items-center justify-center shrink-0 group-hover/name:bg-violet-600 group-hover/name:text-white transition-all duration-200">
-                          <Landmark size={14} />
-                        </span>
-                        <div>
-                          <span className="block font-semibold text-blue-900 group-hover/name:text-violet-600 transition-colors">
-                            {item.bankName}
+              <tbody className="divide-y divide-slate-100">
+                {visible.map((b) => {
+                  const voided = b.status === "Void";
+                  const busy = busyId === b.id;
+                  return (
+                    <tr key={b.id} className={`group align-top transition-colors ${voided ? "opacity-60" : "hover:bg-indigo-50/40"}`}>
+                      <td className="py-2 pl-4 pr-3">
+                        <div className="flex min-w-0 max-w-[260px] items-center gap-2">
+                          <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-indigo-50 text-indigo-600 ring-1 ring-inset ring-indigo-600/15">
+                            <Landmark size={13} />
                           </span>
-                          <span className="block text-xs text-blue-400 mt-0.5">
-                            {item.accountName} • {item.accountNo}
+                          <span className={`truncate font-medium ${voided ? "text-slate-500 line-through" : "text-slate-800"}`} title={b.bankName}>
+                            {b.bankName}
                           </span>
                         </div>
-                      </button>
-                    </td>
-
-                    <td className="px-5 py-4 text-blue-500 text-sm">
-                      {item.swiftCode || item.branchCode ? (
-                        <div>
-                          {item.swiftCode && <span className="block">IFSC: {item.swiftCode}</span>}
-                          {item.branchCode && <span className="block">Branch: {item.branchCode}</span>}
-                        </div>
-                      ) : (
-                        <span className="text-blue-300 text-sm italic">—</span>
-                      )}
-                    </td>
-
-                    <td className="px-5 py-4">
-                      <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold ${
-                        item.status === "Active"
-                          ? "bg-emerald-50 text-emerald-700 border border-emerald-200/60"
-                          : "bg-blue-100 text-blue-600 border border-blue-200"
-                      }`}>
-                        <span className={`w-1.5 h-1.5 rounded-full ${item.status === "Active" ? "bg-emerald-500" : "bg-blue-400"}`} />
-                        {item.status === "Active" ? "Active" : "Deactive"}
-                      </span>
-                    </td>
-
-                    <td className="px-5 py-4 text-right flex items-center justify-end gap-2">
-                      <button
-                        onClick={() => goView(item)}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border border-blue-200 hover:bg-blue-100 text-blue-700 transition-all active:scale-95 cursor-pointer"
-                        title="View Details"
-                      >
-                        View
-                      </button>
-                      <button
-                        onClick={() => handleToggleStatus(item)}
-                        className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-semibold border transition-all active:scale-95 cursor-pointer ${
-                          item.status === "Active"
-                            ? "text-rose-600 border-rose-200 hover:bg-rose-50"
-                            : "text-emerald-600 border-emerald-200 hover:bg-emerald-50"
-                        }`}
-                        title={item.status === "Active" ? "Deactivate" : "Activate"}
-                      >
-                        <Power size={12} />
-                        {item.status === "Active" ? "Deactivate" : "Activate"}
-                      </button>
-                    </td>
-                  </tr>
-                ))}
+                      </td>
+                      <td className="px-3 py-2">
+                        <p className="whitespace-nowrap font-mono text-[13px] font-semibold text-slate-900">{b.accountNo}</p>
+                        <p className="max-w-[220px] truncate text-[11px] text-slate-500" title={b.accountName}>{b.accountName}</p>
+                      </td>
+                      <td className="hidden px-3 py-2 text-xs md:table-cell">
+                        <p className={`font-mono ${b.swiftCode ? "text-slate-700" : "text-slate-300"}`}>{b.swiftCode || "—"}</p>
+                        <p className="max-w-[180px] truncate text-[11px] text-slate-400" title={b.branchCode || ""}>{b.branchCode || ""}</p>
+                      </td>
+                      <td className="hidden max-w-[240px] px-3 py-2 lg:table-cell">
+                        <p className={`truncate text-xs ${b.remark ? "text-slate-600" : "text-slate-300"}`} title={b.remark || ""}>{b.remark || "—"}</p>
+                      </td>
+                      <td className="px-3 py-2">
+                        <StatusBadge status={b.status} tone={voided ? "rose" : undefined} />
+                      </td>
+                      <td className="px-4 py-2">
+                        {!voided && (
+                          <div className="flex items-center justify-end gap-1.5">
+                            <button type="button" onClick={() => setEditing(b)} className={buttonClass("secondary", "sm")}>
+                              <Pencil size={12} /> Edit
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => toggle(b)}
+                              disabled={busy}
+                              className={buttonClass(b.status === "Active" ? "warn" : "success", "sm")}
+                              title={b.status === "Active" ? "Deactivate" : "Activate"}
+                            >
+                              <Power size={12} />
+                              <span className="hidden sm:inline">{b.status === "Active" ? "Deactivate" : "Activate"}</span>
+                            </button>
+                            <button type="button" onClick={() => voidBank(b)} disabled={busy} className={buttonClass("danger", "sm")} title="Void">
+                              <Ban size={12} />
+                              <span className="hidden sm:inline">Void</span>
+                            </button>
+                          </div>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
+        )}
+      </div>
 
-          <div className="px-5 py-3 border-t border-blue-100 flex items-center justify-between text-xs text-blue-500 bg-blue-50/50">
-            <span>
-              Showing{" "}
-              <span className="font-semibold text-blue-700">
-                {Math.min((page - 1) * PAGE_SIZE + 1, filtered.length)}–{Math.min(page * PAGE_SIZE, filtered.length)}
-              </span>{" "}
-              of{" "}
-              <span className="font-semibold text-blue-700">{filtered.length}</span>{" "}
-              records
-            </span>
-            <div className="flex items-center gap-1">
-              <button
-                onClick={() => setPage((p) => Math.max(1, p - 1))}
-                disabled={page === 1}
-                className="p-1.5 rounded-lg border border-blue-200 hover:bg-blue-100 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
-              >
-                <ChevronLeft size={14} />
-              </button>
-              {Array.from({ length: totalPages }, (_, i) => i + 1)
-                .filter((p) => p === 1 || p === totalPages || Math.abs(p - page) <= 1)
-                .reduce<(number | "...")[]>((acc, p, i, arr) => {
-                  if (i > 0 && p - (arr[i - 1] as number) > 1) acc.push("...");
-                  acc.push(p);
-                  return acc;
-                }, [])
-                .map((p, i) =>
-                  p === "..." ? (
-                    <span key={`ellipsis-${i}`} className="px-1 text-blue-400">…</span>
-                  ) : (
-                    <button
-                      key={p}
-                      onClick={() => setPage(p as number)}
-                      className={`w-7 h-7 rounded-lg text-xs font-semibold transition-colors ${
-                        page === p
-                          ? "bg-violet-600 text-white shadow-sm"
-                          : "border border-blue-200 hover:bg-blue-100"
-                      }`}
-                    >
-                      {p}
-                    </button>
-                  )
-                )}
-              <button
-                onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-                disabled={page === totalPages}
-                className="p-1.5 rounded-lg border border-blue-200 hover:bg-blue-100 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
-              >
-                <ChevronRight size={14} />
-              </button>
-            </div>
-          </div>
-        </div>
+      {!error && items.length > 0 && (
+        <p className="px-1 text-[11px] text-slate-400">
+          Showing <span className="font-medium tabular-nums text-slate-600">{visible.length}</span> of{" "}
+          <span className="font-medium tabular-nums text-slate-600">{items.length}</span> bank accounts
+        </p>
       )}
     </div>
+  );
+}
+
+function BankForm({ item, onCancel, onSaved }: { item: BankItem | null; onCancel: () => void; onSaved: (saved: BankItem, isNew: boolean) => void }) {
+  const isEdit = !!item;
+  const [form, setForm] = useState<FormState>(
+    item
+      ? {
+          bankName: item.bankName,
+          accountName: item.accountName,
+          accountNo: item.accountNo,
+          swiftCode: item.swiftCode ?? "",
+          branchCode: item.branchCode ?? "",
+          remark: item.remark ?? "",
+        }
+      : EMPTY
+  );
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [missing, setMissing] = useState<Set<keyof FormState>>(new Set());
+
+  const bind = (key: keyof FormState, base = inputClass) => ({
+    value: form[key],
+    onChange: (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
+      const value = e.target.value;
+      setForm((prev) => ({ ...prev, [key]: value }));
+      if (missing.has(key)) setMissing((m) => new Set([...m].filter((k) => k !== key)));
+    },
+    className: `${base} ${missing.has(key) ? "border-rose-300 bg-rose-50/40" : ""}`,
+  });
+  const err = (key: keyof FormState) => (missing.has(key) ? "Required" : undefined);
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    const empty = REQUIRED.filter(([k]) => !form[k].trim());
+    if (empty.length) {
+      setMissing(new Set(empty.map(([k]) => k)));
+      setError(`Please fill: ${empty.map(([, l]) => l).join(", ")}.`);
+      return;
+    }
+    const payload = {
+      ...(isEdit ? { id: item!.id } : {}),
+      bankName: form.bankName.trim(),
+      accountName: form.accountName.trim(),
+      accountNo: form.accountNo.trim(),
+      swiftCode: form.swiftCode.trim().toUpperCase() || null,
+      branchCode: form.branchCode.trim() || null,
+      remark: form.remark.trim() || null,
+    };
+
+    setSaving(true);
+    try {
+      const res = await fetch(API, { method: isEdit ? "PUT" : "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(json.error || "Failed to save bank account.");
+      toast.success(isEdit ? "Bank account updated." : "Bank account created.");
+      onSaved(json as BankItem, !isEdit);
+    } catch (er) {
+      setError(er instanceof Error ? er.message : "Failed to save bank account.");
+      setSaving(false);
+    }
+  };
+
+  const title = form.bankName.trim() || (isEdit ? item!.bankName : "New Bank Account");
+
+  return (
+    <form onSubmit={submit} className="w-full space-y-4" noValidate>
+      <div className="sticky top-0 z-20 -mx-1 overflow-hidden rounded-xl border border-slate-200 bg-white/90 shadow-[0_1px_3px_rgba(15,23,42,0.06)] backdrop-blur-md">
+        <div className="h-0.5 bg-gradient-to-r from-indigo-500 via-indigo-500 to-violet-500" />
+        <div className="flex flex-col gap-2.5 px-4 py-2.5 lg:flex-row lg:items-center lg:justify-between">
+          <div className="flex min-w-0 items-center gap-3">
+            <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-indigo-50 text-indigo-600 ring-1 ring-inset ring-indigo-600/15">
+              <Landmark size={15} />
+            </span>
+            <div className="min-w-0 space-y-0.5">
+              <div className="hidden sm:block">
+                <Breadcrumb current={isEdit ? "Edit" : "New"} onRoot={onCancel} />
+              </div>
+              <button type="button" onClick={onCancel} className="inline-flex items-center gap-1 text-[11px] text-slate-500 hover:text-indigo-600 sm:hidden">
+                <ArrowLeft size={12} /> Bank Profile
+              </button>
+              <div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1">
+                <h1 className="truncate text-lg font-semibold leading-tight text-slate-900">{title}</h1>
+                {isEdit ? <StatusBadge status={item!.status} size="md" /> : <Badge tone="amber" dot size="md">New</Badge>}
+              </div>
+              {isEdit && (
+                <p className="text-[11px] text-slate-400">
+                  Created {fmtDate(item!.createdAt)} · Updated {fmtDate(item!.updatedAt)}
+                </p>
+              )}
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 lg:justify-end">
+            <button type="button" onClick={onCancel} className={buttonClass("ghost", "md")}>
+              Cancel
+            </button>
+            <button type="submit" disabled={saving} className={buttonClass("primary", "md")}>
+              {saving ? <Loader2 size={14} className="animate-spin" /> : <Save size={14} />}
+              {isEdit ? "Save Changes" : "Create Account"}
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <FormError message={error} />
+
+      <div className="grid min-w-0 grid-cols-1 gap-4 xl:grid-cols-3">
+        <Card icon={Landmark} tone="indigo" title="Bank account" description="Printed in the payment block of invoices and notes" className="xl:col-span-2">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <Field label="Bank Name" required error={err("bankName")}>
+              <input {...bind("bankName")} autoFocus={!isEdit} placeholder="e.g. ICICI Bank" />
+            </Field>
+            <Field label="Account Name" required error={err("accountName")}>
+              <input {...bind("accountName")} placeholder="e.g. Vision One Pvt Ltd" />
+            </Field>
+            <Field label="Account No" required error={err("accountNo")} help="Must be unique.">
+              <input {...bind("accountNo", `${inputClass} font-mono`)} placeholder="e.g. 123456789012" />
+            </Field>
+            <Field label="IFSC Code">
+              <input {...bind("swiftCode", `${inputClass} font-mono uppercase`)} placeholder="e.g. ICIC0007934" />
+            </Field>
+            <Field label="Branch" className="sm:col-span-2">
+              <input {...bind("branchCode")} placeholder="e.g. Ranipet Branch" />
+            </Field>
+          </div>
+        </Card>
+
+        <Card icon={StickyNote} tone="slate" title="Remark" description="Internal note, not printed" className="xl:self-start">
+          <textarea {...bind("remark", `${textareaClass} resize-y`)} rows={5} placeholder="Optional notes about this account..." />
+        </Card>
+      </div>
+    </form>
   );
 }

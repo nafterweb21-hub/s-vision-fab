@@ -28,6 +28,7 @@ export async function getProfileItems(type: string, search = "", activeOnly = fa
     where.OR = meta.searchFields.map((field) => ({
       [field]: {
         contains: search,
+        mode: "insensitive",
       },
     }));
   }
@@ -46,27 +47,65 @@ export async function getProfileItems(type: string, search = "", activeOnly = fa
   return await model.findMany(queryOptions);
 }
 
-export async function createProfileItem(type: string, data: any) {
+const STATUSES = ["Active", "Inactive", "Void"];
+
+const isBlank = (v: unknown) => v === undefined || v === null || (typeof v === "string" && v.trim() === "");
+
+const fieldLabel = (type: string, field: string) =>
+  PROFILE_REGISTRY[type]?.fields.find((f) => f.name === field)?.label ?? field;
+
+/** Trim string values so " ABC " and "ABC" are not two different unique keys. */
+function trimStrings(data: Record<string, unknown> | null | undefined): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(data ?? {})) out[k] = typeof v === "string" ? v.trim() : v;
+  return out;
+}
+
+/** Fields declared with `options` in the registry only accept those values (or blank when optional). */
+function checkChoices(type: string, data: Record<string, unknown>) {
+  for (const f of PROFILE_REGISTRY[type].fields) {
+    if (!f.options || isBlank(data[f.name])) continue;
+    if (!f.options.some((o) => o.value === data[f.name])) {
+      throw new Error(`${f.label} must be one of: ${f.options.map((o) => o.label).join(", ")}`);
+    }
+  }
+}
+
+/** Unique text fields compare case-insensitively ("MC-01" and "mc-01" are the same code). */
+const uniqueWhere = (field: string, value: unknown) =>
+  typeof value === "string" ? { [field]: { equals: value, mode: "insensitive" } } : { [field]: value };
+
+function checkStatus(status: unknown) {
+  if (status !== undefined && !STATUSES.includes(status as string)) {
+    throw new Error(`Invalid status '${String(status)}'`);
+  }
+}
+
+export async function createProfileItem(type: string, rawData: any) {
   const meta = PROFILE_REGISTRY[type];
   if (!meta) throw new Error(`Invalid profile type: ${type}`);
 
   const model = getPrismaModel(meta.modelName);
+  const data = trimStrings(rawData);
 
   // Validate mandatory fields
   for (const field of meta.mandatoryFields) {
-    if (data[field] === undefined || data[field] === null || data[field] === "") {
-      throw new Error(`Field '${field}' is mandatory`);
+    if (isBlank(data[field])) {
+      throw new Error(`${fieldLabel(type, field)} is mandatory`);
     }
   }
+  checkStatus(data.status);
+  if (data.status === "Void") throw new Error("A new record cannot be created as Void");
+  checkChoices(type, data);
 
   // Validate unique fields
   for (const field of meta.uniqueFields) {
     if (data[field] !== undefined && data[field] !== null && data[field] !== "") {
       const existingItem = await model.findFirst({
-        where: { [field]: data[field] },
+        where: uniqueWhere(field, data[field]),
       });
       if (existingItem) {
-        throw new Error(`${meta.displayName} with this ${field} already exists.`);
+        throw new Error(`${meta.displayName} with this ${fieldLabel(type, field)} already exists.`);
       }
     }
   }
@@ -102,15 +141,27 @@ export async function createProfileItem(type: string, data: any) {
   });
 }
 
-export async function updateProfileItem(type: string, id: string, data: any) {
+export async function updateProfileItem(type: string, id: string, rawData: any) {
   const meta = PROFILE_REGISTRY[type];
   if (!meta) throw new Error(`Invalid profile type: ${type}`);
 
   const model = getPrismaModel(meta.modelName);
+  const data = trimStrings(rawData);
 
   // Fetch existing item to check immutability
   const existing = await model.findUnique({ where: { id } });
   if (!existing) throw new Error(`Item with id '${id}' not found`);
+  if (existing.status === "Void") throw new Error("A voided record cannot be changed");
+
+  // A mandatory field may be omitted from an update, but not blanked.
+  for (const field of meta.mandatoryFields) {
+    if (field in data && isBlank(data[field])) {
+      throw new Error(`${fieldLabel(type, field)} is mandatory`);
+    }
+  }
+  checkStatus(data.status);
+  if (data.status === "Void") throw new Error("Use Void to void a record");
+  checkChoices(type, data);
 
   // Verify immutability of immutableFields
   for (const field of meta.immutableFields) {
@@ -123,13 +174,10 @@ export async function updateProfileItem(type: string, id: string, data: any) {
   for (const field of meta.uniqueFields) {
     if (data[field] !== undefined && data[field] !== null && data[field] !== "") {
       const duplicate = await model.findFirst({
-        where: {
-          [field]: data[field],
-          NOT: { id },
-        },
+        where: { ...uniqueWhere(field, data[field]), NOT: { id } },
       });
       if (duplicate) {
-        throw new Error(`${meta.displayName} with this ${field} already exists.`);
+        throw new Error(`${meta.displayName} with this ${fieldLabel(type, field)} already exists.`);
       }
     }
   }
@@ -173,6 +221,7 @@ export async function toggleProfileItemStatus(type: string, id: string) {
 
   const existing = await model.findUnique({ where: { id } });
   if (!existing) throw new Error(`Item with id '${id}' not found`);
+  if (existing.status === "Void") throw new Error("A voided record cannot be re-activated");
 
   const nextStatus = existing.status === "Active" ? "Inactive" : "Active";
 
@@ -187,9 +236,27 @@ export async function toggleProfileItemStatus(type: string, id: string) {
   });
 }
 
+/** Void a record (status "Void"). Kept for audit; cannot be undone. */
+export async function voidProfileItem(type: string, id: string) {
+  const meta = PROFILE_REGISTRY[type];
+  if (!meta) throw new Error(`Invalid profile type: ${type}`);
+
+  const model = getPrismaModel(meta.modelName);
+  const existing = await model.findUnique({ where: { id } });
+  if (!existing) throw new Error(`Item with id '${id}' not found`);
+  if (existing.status === "Void") return existing;
+
+  if (type === "currency" && existing.isDefault === true) {
+    throw new Error("Cannot void the default currency. Please assign another currency as default first.");
+  }
+
+  return await model.update({ where: { id }, data: { status: "Void" } });
+}
+
 export async function deleteProfileItem(type: string, id: string) {
   const meta = PROFILE_REGISTRY[type];
   if (!meta) throw new Error(`Invalid profile type: ${type}`);
+  if (meta.voidOnly) throw new Error(`${meta.displayName} records cannot be deleted; void them instead.`);
 
   const model = getPrismaModel(meta.modelName);
 

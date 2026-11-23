@@ -15,6 +15,13 @@ import { prisma } from "@/lib/prisma";
  * material that was requisitioned and then issued.
  *
  * Quantities are normalised to the PO line's internal UOM via `conversion`.
+ *
+ * Alongside that weight-style figure, every material also carries a piece
+ * count in the PO's purchase UOM (PCS, NOS, LENGTH…). A PO line contributes
+ * pieces only when it was bought in a UOM different from its internal one — a
+ * line bought straight in KG has no piece count to give. Consumption records
+ * its pieces explicitly (`pieceQty`), since weight cannot be turned back into
+ * pieces reliably once material has been cut.
  */
 export interface StockAggregate {
   onOrderQty: number;
@@ -26,6 +33,13 @@ export interface StockAggregate {
   reservedQty: number;
   openPoCount: number;
   internalUom: string;
+  /** Piece counts in the purchase UOM (`pieceUom`). */
+  onOrderPcs: number;
+  receivedPcs: number;
+  returnedPcs: number;
+  consumedPcs: number;
+  /** The purchase UOM pieces are counted in; empty if never bought by the piece. */
+  pieceUom: string;
 }
 
 function emptyAggregate(): StockAggregate {
@@ -37,6 +51,11 @@ function emptyAggregate(): StockAggregate {
     reservedQty: 0,
     openPoCount: 0,
     internalUom: "",
+    onOrderPcs: 0,
+    receivedPcs: 0,
+    returnedPcs: 0,
+    consumedPcs: 0,
+    pieceUom: "",
   };
 }
 
@@ -49,6 +68,16 @@ export function onHand(agg: StockAggregate, openingStock = 0): number {
   return openingStock + netReceived(agg) - agg.consumedQty;
 }
 
+/** On-hand pieces, in `agg.pieceUom`. */
+export function onHandPieces(agg: StockAggregate, openingPieces = 0): number {
+  return openingPieces + agg.receivedPcs - agg.returnedPcs - agg.consumedPcs;
+}
+
+/** True when a PO line was bought in a UOM that is not its internal (stock) UOM. */
+export function countsPieces(line: { poUomId: string; internalUomId: string | null }): boolean {
+  return !!line.internalUomId && line.poUomId !== line.internalUomId;
+}
+
 /** What is left once outstanding requisitions are honoured. May go negative. */
 export function available(agg: StockAggregate, openingStock = 0): number {
   return onHand(agg, openingStock) - agg.reservedQty;
@@ -59,13 +88,17 @@ export function available(agg: StockAggregate, openingStock = 0): number {
  * balance rather than the whole ordered quantity.
  */
 export const poLineReceiptsSelect = {
+  quantity: true,
   internalQuantity: true,
   conversion: true,
   goodsReceiveItems: {
     where: { goodsReceive: { status: "Submitted" } },
     select: {
       receiveQty: true,
-      goodsReturnItems: { where: { goodsReturn: { status: "Submitted" } }, select: { internalQty: true } },
+      goodsReturnItems: {
+        where: { goodsReturn: { status: "Submitted" } },
+        select: { internalQty: true, returnQty: true },
+      },
     },
   },
 } as const;
@@ -85,6 +118,19 @@ export function outstandingInternalQty(item: {
   return Math.max(0, Number(item.internalQuantity || 0) - nett);
 }
 
+/** Still to arrive on one PO line, in the PO (purchase) UOM: ordered − nett received, never negative. */
+export function outstandingPoQty(item: {
+  quantity: unknown;
+  goodsReceiveItems: { receiveQty: unknown; goodsReturnItems: { returnQty: unknown }[] }[];
+}): number {
+  let nett = 0;
+  for (const gi of item.goodsReceiveItems) {
+    nett += Number(gi.receiveQty || 0);
+    for (const ri of gi.goodsReturnItems) nett -= Number(ri.returnQty || 0);
+  }
+  return Math.max(0, Number(item.quantity || 0) - nett);
+}
+
 /** The subset of the Prisma client this module needs, so a `$transaction` handle fits. */
 type Db = Pick<
   typeof prisma,
@@ -94,6 +140,8 @@ type Db = Pick<
 /** What the store held before any document was raised, per material profile. */
 export interface OpeningStock {
   openingStock: number;
+  /** Opening count in the purchase (piece) UOM. */
+  openingPieces: number;
   /** The stock item's own UOM — the only UOM a material with no PO trail has. */
   uomName: string;
 }
@@ -115,6 +163,7 @@ export async function getOpeningStocks(
     select: {
       materialProfileId: true,
       openingStock: true,
+      openingPieces: true,
       uom: { select: { uomName: true } },
     },
   });
@@ -122,6 +171,7 @@ export async function getOpeningStocks(
   for (const item of items) {
     result.set(item.materialProfileId, {
       openingStock: Number(item.openingStock || 0),
+      openingPieces: Number(item.openingPieces || 0),
       uomName: item.uom?.uomName ?? "",
     });
   }
@@ -171,6 +221,9 @@ export async function getStockAggregates(
         ...poLineReceiptsSelect,
         materialProfileId: true,
         purchaseOrderId: true,
+        poUomId: true,
+        internalUomId: true,
+        poUom: { select: { uomName: true } },
         internalUom: { select: { uomName: true } },
       },
     }),
@@ -185,6 +238,9 @@ export async function getStockAggregates(
           select: {
             materialProfileId: true,
             conversion: true,
+            poUomId: true,
+            internalUomId: true,
+            poUom: { select: { uomName: true } },
             internalUom: { select: { uomName: true } },
           },
         },
@@ -197,8 +253,11 @@ export async function getStockAggregates(
       },
       select: {
         internalQty: true,
+        returnQty: true,
         goodsReceiveItem: {
-          select: { purchaseOrderItem: { select: { materialProfileId: true } } },
+          select: {
+            purchaseOrderItem: { select: { materialProfileId: true, poUomId: true, internalUomId: true } },
+          },
         },
       },
     }),
@@ -219,6 +278,7 @@ export async function getStockAggregates(
       },
       select: {
         quantity: true,
+        pieceQty: true,
         stockItem: { select: { materialProfileId: true, uom: { select: { uomName: true } } } },
       },
     }),
@@ -230,6 +290,10 @@ export async function getStockAggregates(
     const outstanding = outstandingInternalQty(item);
     if (outstanding <= 0) continue; // over- or fully received: nothing on order
     agg.onOrderQty += outstanding;
+    if (countsPieces(item)) {
+      agg.onOrderPcs += outstandingPoQty(item);
+      if (!agg.pieceUom && item.poUom?.uomName) agg.pieceUom = item.poUom.uomName;
+    }
     if (!openPoIds.has(item.materialProfileId!)) openPoIds.set(item.materialProfileId!, new Set());
     openPoIds.get(item.materialProfileId!)!.add(item.purchaseOrderId);
     if (item.internalUom?.uomName && !agg.internalUom) agg.internalUom = item.internalUom.uomName;
@@ -241,6 +305,10 @@ export async function getStockAggregates(
     if (!agg) continue;
     const conversion = Number(item.purchaseOrderItem?.conversion || 1);
     agg.receivedQty += Number(item.receiveQty || 0) * conversion;
+    if (item.purchaseOrderItem && countsPieces(item.purchaseOrderItem)) {
+      agg.receivedPcs += Number(item.receiveQty || 0);
+      if (!agg.pieceUom && item.purchaseOrderItem.poUom?.uomName) agg.pieceUom = item.purchaseOrderItem.poUom.uomName;
+    }
     if (item.purchaseOrderItem?.internalUom?.uomName && !agg.internalUom) {
       agg.internalUom = item.purchaseOrderItem.internalUom.uomName;
     }
@@ -251,6 +319,8 @@ export async function getStockAggregates(
     const agg = matId && result.get(matId);
     if (!agg) continue;
     agg.returnedQty += Number(item.internalQty || 0);
+    const line = item.goodsReceiveItem?.purchaseOrderItem;
+    if (line && countsPieces(line)) agg.returnedPcs += Number(item.returnQty || 0);
   }
 
   for (const item of prItems) {
@@ -264,6 +334,7 @@ export async function getStockAggregates(
     const agg = matId && result.get(matId);
     if (!agg) continue;
     agg.consumedQty += Number(item.quantity || 0);
+    agg.consumedPcs += Number(item.pieceQty || 0);
     // A material with no PO trail still has a UOM, via its stock record.
     if (item.stockItem?.uom?.uomName && !agg.internalUom) {
       agg.internalUom = item.stockItem.uom.uomName;

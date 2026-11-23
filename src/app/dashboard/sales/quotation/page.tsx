@@ -65,6 +65,7 @@ type Quotation = {
   termsAndConditions: string | null;
   customer?: { customerName: string };
   salesperson?: { name: string };
+  preparedBy?: { name: string } | null;
   currency?: { code: string };
   taxType?: { taxType: string; taxRate: number } | null;
 };
@@ -295,6 +296,7 @@ export default function QuotationListPage() {
       const payload = {
         date: new Date(),
         salespersonId: full.salespersonId,
+        preparedById: full.preparedById,
         customerId: full.customerId,
         contactPersonId: full.contactPersonId,
         customerPoRef: full.customerPoRef,
@@ -601,7 +603,7 @@ export default function QuotationListPage() {
                           <span className="truncate font-medium text-slate-800">{customerName || "—"}</span>
                         </div>
                       </td>
-                      <td className="hidden px-3 py-2 text-slate-600 lg:table-cell">{r.salesperson?.name || "—"}</td>
+                      <td className="hidden px-3 py-2 text-slate-600 lg:table-cell">{r.preparedBy?.name || r.salesperson?.name || "—"}</td>
                       <td className="hidden max-w-[220px] truncate px-3 py-2 text-slate-600 md:table-cell" title={r.title}>
                         {r.title}
                       </td>

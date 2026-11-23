@@ -1,12 +1,12 @@
 "use client";
 
-import React, { useEffect, useMemo, useState, useTransition } from "react";
+import React, { useEffect, useMemo, useRef, useState, useTransition } from "react";
 import Link from "next/link";
 import { SearchableSelect } from "@/components/SearchableSelect";
-import { getProcessProfilesAction, updateProcessProfileAction } from "./actions";
+import { getProcessProfilesAction, getMappableDesignationsAction, updateProcessProfilesDesignationsAction } from "./actions";
 import { getMainProcessesAction } from "../main-process/actions";
 
-type Role = { id: string; name: string };
+type Designation = { id: string; designation: string };
 type ProcessProfile = {
   id: string;
   mainProcessId: string;
@@ -14,7 +14,7 @@ type ProcessProfile = {
   welding: boolean;
   sprayPainting: boolean;
   machining: boolean;
-  allowedRoles: Role[];
+  allowedDesignations: Designation[];
 };
 
 type MainProcess = {
@@ -26,10 +26,13 @@ export default function ProcessRoleMappingPage() {
   const [isPending, startTransition] = useTransition();
   const [processes, setProcesses] = useState<ProcessProfile[]>([]);
   const [mainProcesses, setMainProcesses] = useState<MainProcess[]>([]);
-  const [roles, setRoles] = useState<Role[]>([]);
+  const [designations, setDesignations] = useState<Designation[]>([]);
   const [selectedMainProcessId, setSelectedMainProcessId] = useState("");
-  const [selectedId, setSelectedId] = useState("");
-  const [allowedRoleIds, setAllowedRoleIds] = useState<string[]>([]);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [subOpen, setSubOpen] = useState(false);
+  const [subSearch, setSubSearch] = useState("");
+  const subRef = useRef<HTMLDivElement>(null);
+  const [allowedDesignationIds, setAllowedDesignationIds] = useState<string[]>([]);
   const [notification, setNotification] = useState<{ type: "success" | "error"; message: string } | null>(null);
 
   const showToast = (type: "success" | "error", message: string) => {
@@ -56,12 +59,9 @@ export default function ProcessRoleMappingPage() {
   useEffect(() => {
     loadProcesses();
     (async () => {
-      try {
-        const { getActiveRoleProfiles } = await import("@/lib/roles.actions");
-        setRoles(await getActiveRoleProfiles());
-      } catch (error) {
-        console.error("Failed to load roles", error);
-      }
+      const res = await getMappableDesignationsAction();
+      if (res.success && res.data) setDesignations(res.data);
+      else console.error("Failed to load designations", res.error);
     })();
   }, []);
 
@@ -70,50 +70,94 @@ export default function ProcessRoleMappingPage() {
     [processes, selectedMainProcessId],
   );
 
-  const selected = useMemo(
-    () => processes.find((p) => p.id === selectedId) || null,
-    [processes, selectedId],
+  const selectedList = useMemo(
+    () => processes.filter((p) => selectedIds.includes(p.id)),
+    [processes, selectedIds],
   );
+  const selected = selectedList.length === 1 ? selectedList[0] : null;
+
+  // Close the sub process dropdown on an outside click.
+  useEffect(() => {
+    if (!subOpen) return;
+    const onDown = (e: MouseEvent) => {
+      if (subRef.current && !subRef.current.contains(e.target as Node)) setSubOpen(false);
+    };
+    document.addEventListener("mousedown", onDown);
+    return () => document.removeEventListener("mousedown", onDown);
+  }, [subOpen]);
 
   function handleSelectMainProcess(id: string) {
     setSelectedMainProcessId(id);
-    setSelectedId("");
-    setAllowedRoleIds([]);
+    setSelectedIds([]);
+    setSubSearch("");
+    setAllowedDesignationIds([]);
   }
 
-  // When a process is picked, prefill its current role set.
-  function handleSelect(id: string) {
-    setSelectedId(id);
-    const proc = processes.find((p) => p.id === id);
-    setAllowedRoleIds((proc?.allowedRoles ?? []).map((r) => r.id));
+  // Prefill with the designations every selected sub process already shares, so a single pick
+  // shows its exact current set. Saving replaces the set on all selected sub processes.
+  function commonDesignationIds(ids: string[]) {
+    const procs = processes.filter((p) => ids.includes(p.id));
+    if (!procs.length) return [];
+    const [first, ...rest] = procs.map((p) => new Set(p.allowedDesignations.map((d) => d.id)));
+    return [...first].filter((id) => rest.every((set) => set.has(id)));
   }
 
-  const toggleRole = (rid: string) =>
-    setAllowedRoleIds((prev) =>
+  function applySelection(ids: string[]) {
+    setSelectedIds(ids);
+    setAllowedDesignationIds(commonDesignationIds(ids));
+  }
+
+  const toggleSub = (id: string) =>
+    applySelection(selectedIds.includes(id) ? selectedIds.filter((x) => x !== id) : [...selectedIds, id]);
+
+  const visibleSubs = useMemo(
+    () => filteredProcesses.filter((p) => p.routingProcess.toLowerCase().includes(subSearch.toLowerCase())),
+    [filteredProcesses, subSearch],
+  );
+  const allVisibleSelected = visibleSubs.length > 0 && visibleSubs.every((p) => selectedIds.includes(p.id));
+  const toggleAllVisible = () => {
+    const vis = visibleSubs.map((p) => p.id);
+    applySelection(
+      allVisibleSelected
+        ? selectedIds.filter((id) => !vis.includes(id))
+        : [...new Set([...selectedIds, ...vis])],
+    );
+  };
+
+  const toggleDesignation = (rid: string) =>
+    setAllowedDesignationIds((prev) =>
       prev.includes(rid) ? prev.filter((r) => r !== rid) : [...prev, rid],
     );
 
   function handleSave() {
-    if (!selected) return;
+    if (!selectedList.length) return;
     startTransition(async () => {
-      const res = await updateProcessProfileAction(selected.id, {
-        allowedRoleIds,
+      const res = await updateProcessProfilesDesignationsAction(selectedIds, {
+        allowedDesignationIds,
       });
       if (res.success) {
-        showToast("success", `Roles updated for "${selected.routingProcess}".`);
+        showToast(
+          "success",
+          selectedList.length === 1
+            ? `Designations updated for "${selectedList[0].routingProcess}".`
+            : `Designations updated for ${selectedList.length} sub processes.`,
+        );
         await loadProcesses();
       } else {
-        showToast("error", res.error || "Failed to update roles.");
+        showToast("error", res.error || "Failed to update designations.");
       }
     });
   }
 
+  // Dirty when any selected sub process's current set differs from the chosen one.
   const dirty = useMemo(() => {
-    if (!selected) return false;
-    const current = new Set((selected.allowedRoles ?? []).map((r) => r.id));
-    if (current.size !== allowedRoleIds.length) return true;
-    return allowedRoleIds.some((id) => !current.has(id));
-  }, [selected, allowedRoleIds]);
+    if (!selectedList.length) return false;
+    return selectedList.some((p) => {
+      const current = new Set((p.allowedDesignations ?? []).map((r) => r.id));
+      if (current.size !== allowedDesignationIds.length) return true;
+      return allowedDesignationIds.some((id) => !current.has(id));
+    });
+  }, [selectedList, allowedDesignationIds]);
 
   return (
     <div className="flex-1 py-3 w-full space-y-4">
@@ -139,9 +183,9 @@ export default function ProcessRoleMappingPage() {
           </svg>
         </Link>
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-blue-900">Process Role Mapping</h1>
+          <h1 className="text-2xl font-bold tracking-tight text-blue-900">Process Designation Mapping</h1>
           <p className="text-sm text-blue-500">
-            Select a main process, then a sub process (routing process) to choose which roles may run it in the production terminal.
+            Select a main process, then a sub process (routing process) to choose which designations may run it in the production terminal.
           </p>
         </div>
       </div>
@@ -176,24 +220,79 @@ export default function ProcessRoleMappingPage() {
             <label className="text-xs font-bold text-blue-900 uppercase tracking-wider">
               Sub Process <span className="text-rose-500">*</span>
             </label>
-            <SearchableSelect
-              value={selectedId}
-              onChange={(e) => handleSelect(e.target.value)}
-              className="w-full rounded-lg border border-blue-200 px-4 py-2.5 text-sm text-blue-900 outline-none focus:ring-2 focus:ring-cyan-500 transition-all bg-white"
-            >
-              <option value="">-- Select a Sub Process --</option>
-              {filteredProcesses.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.routingProcess}
-                  {p.allowedRoles.length ? ` (${p.allowedRoles.length} role${p.allowedRoles.length > 1 ? "s" : ""})` : ""}
-                </option>
-              ))}
-            </SearchableSelect>
+            <div className="relative" ref={subRef}>
+              <button
+                type="button"
+                onClick={() => setSubOpen((o) => !o)}
+                className="w-full flex items-center justify-between gap-2 rounded-lg border border-blue-200 px-4 py-2.5 text-sm text-left text-blue-900 outline-none focus:ring-2 focus:ring-cyan-500 transition-all bg-white"
+              >
+                <span className={`truncate ${selectedList.length ? "" : "text-blue-400"}`}>
+                  {selectedList.length === 0
+                    ? "-- Select Sub Processes --"
+                    : selectedList.length <= 2
+                      ? selectedList.map((p) => p.routingProcess).join(", ")
+                      : `${selectedList.length} sub processes selected`}
+                </span>
+                <svg className={`h-4 w-4 shrink-0 text-blue-500 transition-transform ${subOpen ? "rotate-180" : ""}`} viewBox="0 0 20 20" fill="currentColor">
+                  <path fillRule="evenodd" d="M5.23 7.21a.75.75 0 011.06.02L10 11.168l3.71-3.938a.75.75 0 111.08 1.04l-4.25 4.5a.75.75 0 01-1.08 0l-4.25-4.5a.75.75 0 01.02-1.06z" clipRule="evenodd" />
+                </svg>
+              </button>
+              {subOpen && (
+                <div className="absolute z-50 mt-1 w-full rounded-lg border border-blue-200 bg-white shadow-lg">
+                  <div className="p-2 border-b border-blue-100">
+                    <input
+                      type="text"
+                      autoFocus
+                      value={subSearch}
+                      onChange={(e) => setSubSearch(e.target.value)}
+                      placeholder="Search sub processes..."
+                      className="w-full rounded-md border border-blue-200 px-3 py-1.5 text-sm text-blue-900 outline-none focus:ring-2 focus:ring-cyan-500"
+                    />
+                  </div>
+                  {visibleSubs.length === 0 ? (
+                    <p className="px-4 py-3 text-xs text-blue-400">No sub processes found.</p>
+                  ) : (
+                    <ul className="max-h-64 overflow-auto py-1">
+                      <li>
+                        <label className="flex items-center gap-2 px-4 py-2 text-sm font-bold text-blue-900 hover:bg-blue-50 cursor-pointer border-b border-blue-50">
+                          <input
+                            type="checkbox"
+                            checked={allVisibleSelected}
+                            onChange={toggleAllVisible}
+                            className="h-4 w-4 rounded border-blue-300 text-cyan-600 focus:ring-cyan-500"
+                          />
+                          Select all
+                        </label>
+                      </li>
+                      {visibleSubs.map((p) => (
+                        <li key={p.id}>
+                          <label className="flex items-center gap-2 px-4 py-2 text-sm text-blue-900 hover:bg-blue-50 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={selectedIds.includes(p.id)}
+                              onChange={() => toggleSub(p.id)}
+                              className="h-4 w-4 rounded border-blue-300 text-cyan-600 focus:ring-cyan-500"
+                            />
+                            <span className="flex-1">{p.routingProcess}</span>
+                            {p.allowedDesignations.length > 0 && (
+                              <span className="text-[10px] text-blue-400">
+                                {p.allowedDesignations.length} designation{p.allowedDesignations.length > 1 ? "s" : ""}
+                              </span>
+                            )}
+                          </label>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              )}
+            </div>
           </div>
         )}
 
-        {selected ? (
+        {selectedList.length > 0 ? (
           <div className="space-y-4 pt-4 border-t border-blue-100">
+            {selected ? (
             <div className="space-y-2">
               <label className="text-xs font-bold text-blue-900 uppercase tracking-wider">
                 Process Types
@@ -204,32 +303,50 @@ export default function ProcessRoleMappingPage() {
                 <span className={`px-2.5 py-1 text-xs font-semibold rounded-md border ${selected.machining ? 'bg-blue-50 text-blue-700 border-blue-200' : 'bg-slate-50 text-slate-400 border-slate-200'}`}>Machining: {selected.machining ? "Yes" : "No"}</span>
               </div>
             </div>
+            ) : (
+            <div className="space-y-2">
+              <label className="text-xs font-bold text-blue-900 uppercase tracking-wider">
+                Selected Sub Processes ({selectedList.length})
+              </label>
+              <ul className="divide-y divide-blue-50 rounded-lg border border-blue-100 text-xs">
+                {selectedList.map((p) => (
+                  <li key={p.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
+                    <span className="font-bold text-blue-900">{p.routingProcess}</span>
+                    <span className="text-blue-500">
+                      Current: {p.allowedDesignations.length ? p.allowedDesignations.map((d) => d.designation).join(", ") : "Everyone"}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+            )}
 
             <div className="space-y-2 pt-2 border-t border-blue-50">
               <label className="text-xs font-bold text-blue-900 uppercase tracking-wider">
-                Allowed Roles
+                Allowed Designations
               </label>
               <p className="text-[10px] text-blue-400">
-                Only operators with a selected role may run this process. Leave all unchecked to allow everyone.
+                Only employees with a selected designation may run this process. Leave all unchecked to allow everyone.
+                {selectedList.length > 1 && " Saving replaces the designations of all selected sub processes with this set (pre-checked: designations they all share)."}
               </p>
-              {roles.length === 0 ? (
-                <p className="text-xs text-blue-400">No active roles found.</p>
+              {designations.length === 0 ? (
+                <p className="text-xs text-blue-400">No active designations found.</p>
               ) : (
                 <div className="flex flex-wrap gap-2 pt-1">
-                  {roles.map((r) => {
-                    const checked = allowedRoleIds.includes(r.id);
+                  {designations.map((r) => {
+                    const checked = allowedDesignationIds.includes(r.id);
                     return (
                       <button
                         type="button"
                         key={r.id}
-                        onClick={() => toggleRole(r.id)}
+                        onClick={() => toggleDesignation(r.id)}
                         className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition-colors ${
                           checked
                             ? "bg-cyan-600 text-white border-cyan-600"
                             : "bg-white text-blue-700 border-blue-200 hover:bg-blue-50"
                         }`}
                       >
-                        {r.name}
+                        {r.designation}
                       </button>
                     );
                   })}
@@ -243,14 +360,14 @@ export default function ProcessRoleMappingPage() {
                   disabled={isPending || !dirty}
                   className="px-6 py-2.5 text-sm font-bold text-white bg-cyan-600 hover:bg-cyan-500 rounded-lg shadow-md transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                 >
-                  {isPending ? "Saving..." : "Save Roles"}
+                  {isPending ? "Saving..." : "Save Designations"}
                 </button>
               </div>
             </div>
           </div>
         ) : (
           <p className="text-sm text-blue-400 border-t border-blue-100 pt-6">
-            Select a sub process above to assign its roles.
+            Select one or more sub processes above to assign their designations.
           </p>
         )}
       </div>

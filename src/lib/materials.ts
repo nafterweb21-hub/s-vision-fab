@@ -40,6 +40,7 @@ export async function createMaterial(data: {
   size?: string;
   categoryId: string;
   remark?: string;
+  imageUrl?: string | null;
 }) {
   return prisma.materialProfile.create({
     data: {
@@ -49,6 +50,7 @@ export async function createMaterial(data: {
       size: data.size || null,
       categoryId: data.categoryId,
       remark: data.remark || null,
+      imageUrl: data.imageUrl || null,
     },
   });
 }
@@ -60,6 +62,7 @@ export async function updateMaterial(
     size?: string | null;
     categoryId?: string;
     remark?: string | null;
+    imageUrl?: string | null;
     status?: string;
   }
 ) {
@@ -70,6 +73,7 @@ export async function updateMaterial(
       size: data.size !== undefined ? data.size : undefined,
       categoryId: data.categoryId,
       remark: data.remark !== undefined ? data.remark : undefined,
+      imageUrl: data.imageUrl !== undefined ? data.imageUrl || null : undefined,
       status: data.status,
     },
   });

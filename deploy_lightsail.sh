@@ -106,6 +106,17 @@ else
   echo "==> Skipping schema sync (set RUN_DB_PUSH=1 to sync the schema)"
 fi
 
+# One-off data backfill, opt-in: RUN_BACKFILL_SUBCON=1 ./deploy_lightsail.sh ...
+# Recomputes PO-Subcon Receive Status from Subcon Return Trackings (idempotent; prints each
+# change). The local SQL file is piped to psql as postgres in one transaction. A failure here
+# never aborts the deploy.
+if [ "${RUN_BACKFILL_SUBCON:-0}" = "1" ]; then
+  echo "==> Backfilling PO-Subcon Receive Status on VPS (RUN_BACKFILL_SUBCON=1)..."
+  ssh $SSH_OPTS "$VPS_HOST" "sudo -u postgres psql -d $DB_NAME -v ON_ERROR_STOP=1 -1 -f -" \
+    < scripts/backfill-subcon-po-receive-status.sql \
+    || echo "WARNING: PO-Subcon receive-status backfill failed; the app is unaffected."
+fi
+
 
 echo "==> Restarting app via pm2..."
 # In standalone mode, we run server.js with pm2

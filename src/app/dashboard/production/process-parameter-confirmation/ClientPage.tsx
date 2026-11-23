@@ -1,587 +1,408 @@
 "use client";
+
+import React, { useMemo, useState } from "react";
+import Link from "next/link";
+import toast from "react-hot-toast";
+import { CheckCheck, ChevronDown, ClipboardCheck, Cog, Flame, Loader2, SearchX, SlidersHorizontal, SprayCan, type LucideIcon } from "lucide-react";
 import { SearchableSelect } from "@/components/SearchableSelect";
-import { useState } from "react";
+import { Badge, EmptyState, InitialsAvatar, TONES, buttonClass, checkboxClass, labelSmClass, selectTriggerClass, type Tone } from "@/components/form-ui";
+import { SearchBar } from "@/components/purchasing/DocListParts";
 import { confirmParameters } from "./actions";
-import { Check, AlertCircle } from "lucide-react";
-function formatDate(dateStr: string | Date | null) {
-  if (!dateStr) return "";
-  const d = new Date(dateStr);
-  return d.toLocaleString("en-GB", {
-    day: "2-digit",
-    month: "2-digit",
-    year: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
+import type { ParamField, ParamRow, ParamType } from "./rows";
+
+type Option = { id: string; name?: string; serialNo?: string };
+
+const TYPES: { key: ParamType; label: string; icon: LucideIcon; tone: Tone; hint: string }[] = [
+  { key: "Welding", label: "Welding", icon: Flame, tone: "amber", hint: "Voltage, current, joint & heating" },
+  { key: "SprayPainting", label: "Spray Painting", icon: SprayCan, tone: "sky", hint: "Surface prep, primer & top coat" },
+  { key: "Machining", label: "Machining", icon: Cog, tone: "violet", hint: "Machine, CNC program & tool list" },
+];
+
+const fmtDateTime = (v: string | null) => {
+  if (!v) return "—";
+  const d = new Date(v);
+  return Number.isNaN(d.getTime())
+    ? "—"
+    : d.toLocaleString(undefined, { day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
+};
+
+const fmtDate = (v: string | null) => {
+  if (!v) return "—";
+  const d = new Date(v);
+  return Number.isNaN(d.getTime()) ? "—" : d.toLocaleDateString(undefined, { day: "2-digit", month: "short", year: "numeric" });
+};
+
+const fmtTime = (v: string | null) => {
+  if (!v) return "—";
+  const d = new Date(v);
+  return Number.isNaN(d.getTime()) ? "—" : d.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
+};
+
+function duration(a: string | null, b: string | null): string | null {
+  if (!a || !b) return null;
+  const mins = Math.round((new Date(b).getTime() - new Date(a).getTime()) / 60000);
+  if (!Number.isFinite(mins) || mins < 0) return null;
+  return mins >= 60 ? `${Math.floor(mins / 60)}h ${mins % 60}m` : `${mins}m`;
 }
 
-function formatDateOnly(dateStr: string | Date | null) {
-  if (!dateStr) return "";
-  const d = new Date(dateStr);
-  return d.toLocaleString("en-GB", {
-    day: "2-digit",
-    month: "2-digit",
-    year: "numeric",
-  });
-}
+const fieldValue = (f: ParamField) => (f.fmt === "dt" ? fmtDateTime(f.value) : f.fmt === "d" ? fmtDate(f.value) : f.value ?? "—");
 
-export default function ClientPage({ parameters, options, currentEmployeeId }: any) {
-  const [activeTab, setActiveTab] = useState<"Welding" | "SprayPainting" | "Machining">("Welding");
+export default function ClientPage({
+  parameters,
+  options,
+  currentEmployeeId,
+}: {
+  parameters: Record<ParamType, ParamRow[]>;
+  options: { employees: Option[]; elcometers: Option[] };
+  currentEmployeeId: string | null;
+}) {
+  const [activeTab, setActiveTab] = useState<ParamType>("Welding");
+  const [search, setSearch] = useState("");
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [expanded, setExpanded] = useState<string | null>(null);
   const [confirmBy, setConfirmBy] = useState<string>(currentEmployeeId || "");
-  const [elcometerId, setElcometerId] = useState<string>("");
+  const [elcometerId, setElcometerId] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [toastMessage, setToastMessage] = useState<{ type: "success" | "error"; text: string } | null>(null);
-  const [activeToolList, setActiveToolList] = useState<any[] | null>(null);
 
-  const handleSelectAll = (e: React.ChangeEvent<HTMLInputElement>) => {
-    if (e.target.checked) {
-      if (activeTab === "Welding") setSelectedIds(parameters.welding.map((p: any) => p.id));
-      else if (activeTab === "SprayPainting") setSelectedIds(parameters.sprayPainting.map((p: any) => p.id));
-      else if (activeTab === "Machining") setSelectedIds(parameters.machining.map((p: any) => p.id));
-    } else {
-      setSelectedIds([]);
-    }
-  };
+  const rows = parameters[activeTab];
+  const visible = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return rows;
+    return rows.filter((r) => [r.workOrderNo, r.customerName, r.jobDescription, r.operator, r.customerPoRef ?? ""].some((v) => v.toLowerCase().includes(q)));
+  }, [rows, search]);
 
-  const handleSelectRow = (id: string, checked: boolean) => {
-    if (checked) {
-      setSelectedIds((prev) => [...prev, id]);
-    } else {
-      setSelectedIds((prev) => prev.filter((i) => i !== id));
-    }
-  };
+  // Selection only counts rows still in the current tab (records vanish after confirm / refresh).
+  const selected = selectedIds.filter((id) => rows.some((r) => r.id === id));
+  const visibleIds = visible.map((r) => r.id);
+  const allVisibleSelected = visibleIds.length > 0 && visibleIds.every((id) => selected.includes(id));
+  const someVisibleSelected = visibleIds.some((id) => selected.includes(id));
 
-  const handleTabChange = (tab: "Welding" | "SprayPainting" | "Machining") => {
-    setActiveTab(tab);
+  const switchTab = (t: ParamType) => {
+    setActiveTab(t);
     setSelectedIds([]);
+    setExpanded(null);
   };
+  const toggleAll = () =>
+    setSelectedIds(allVisibleSelected ? selected.filter((id) => !visibleIds.includes(id)) : Array.from(new Set([...selected, ...visibleIds])));
+  const toggleRow = (id: string) => setSelectedIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
 
-  const showToast = (type: "success" | "error", text: string) => {
-    setToastMessage({ type, text });
-    setTimeout(() => setToastMessage(null), 3000);
-  };
+  const isSpray = activeTab === "SprayPainting";
+  const hasFilters = search.trim() !== "";
+  const activeType = TYPES.find((t) => t.key === activeTab)!;
 
   const handleConfirm = async () => {
-    if (selectedIds.length === 0) {
-      showToast("error", "Please select at least one record to confirm.");
-      return;
-    }
-    if (!confirmBy) {
-      showToast("error", "Please select 'Confirm By'.");
-      return;
-    }
-    if (activeTab === "SprayPainting" && !elcometerId) {
-      showToast("error", "Please select 'Elcometer Used' for Spray Painting confirmation.");
-      return;
-    }
+    if (selected.length === 0) return toast.error("Select at least one record to confirm.");
+    if (!confirmBy) return toast.error("Select who is confirming.");
+    if (isSpray && !elcometerId) return toast.error("Select the Elcometer Serial No used.");
 
     setIsSubmitting(true);
-    const res = await confirmParameters(activeTab, selectedIds, confirmBy, elcometerId);
-    if (res.success) {
-      showToast("success", "Records confirmed successfully.");
-      setSelectedIds([]);
-    } else {
-      showToast("error", res.error || "Failed to confirm records.");
-    }
+    const res = await confirmParameters(activeTab, selected, confirmBy, isSpray ? elcometerId : undefined);
     setIsSubmitting(false);
-  };
-
-  const renderWeldingTable = () => {
-    const data = parameters.welding;
-    return (
-      <div className="overflow-x-auto border rounded-lg bg-white custom-scrollbar">
-        <table className="w-full text-[9px] md:text-sm text-left whitespace-nowrap">
-          <thead className="text-[8px] md:text-xs text-slate-500 uppercase bg-slate-50 border-b">
-            <tr>
-              <th className="px-2 py-1.5 md:px-4 md:py-3 text-center">
-                <input 
-                  type="checkbox" 
-                  checked={data.length > 0 && selectedIds.length === data.length}
-                  onChange={handleSelectAll}
-                  className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 w-3 h-3 md:w-4 md:h-4"
-                />
-              </th>
-              <th className="px-2 py-1.5 md:px-4 md:py-3">Work Order No</th>
-              <th className="px-2 py-1.5 md:px-4 md:py-3">Customer</th>
-              <th className="px-2 py-1.5 md:px-4 md:py-3">Customer PO Ref</th>
-              <th className="px-2 py-1.5 md:px-4 md:py-3">Job Description</th>
-              <th className="px-2 py-1.5 md:px-4 md:py-3">Quantity</th>
-              <th className="px-2 py-1.5 md:px-4 md:py-3">UOM</th>
-              <th className="px-2 py-1.5 md:px-4 md:py-3">Employee</th>
-              <th className="px-2 py-1.5 md:px-4 md:py-3">Time IN</th>
-              <th className="px-2 py-1.5 md:px-4 md:py-3">Time OUT</th>
-              <th className="px-2 py-1.5 md:px-4 md:py-3">Machine No</th>
-              <th className="px-2 py-1.5 md:px-4 md:py-3">Brand</th>
-              <th className="px-2 py-1.5 md:px-4 md:py-3">Model</th>
-              <th className="px-2 py-1.5 md:px-4 md:py-3">Current</th>
-              <th className="px-2 py-1.5 md:px-4 md:py-3">S/No</th>
-              <th className="px-2 py-1.5 md:px-4 md:py-3">Type of Joint</th>
-              <th className="px-2 py-1.5 md:px-4 md:py-3">Electrode Type</th>
-              <th className="px-2 py-1.5 md:px-4 md:py-3">Welding Position</th>
-              <th className="px-2 py-1.5 md:px-4 md:py-3">Welding Joint</th>
-              <th className="px-2 py-1.5 md:px-4 md:py-3">Welding Size (mm)</th>
-              <th className="px-2 py-1.5 md:px-4 md:py-3">Voltage (Volts)</th>
-              <th className="px-2 py-1.5 md:px-4 md:py-3">Current (Amp)</th>
-              <th className="px-2 py-1.5 md:px-4 md:py-3">Cooling Time (mins)</th>
-              <th className="px-2 py-1.5 md:px-4 md:py-3">Pre Heating (°C)</th>
-              <th className="px-2 py-1.5 md:px-4 md:py-3">Post Heating (°C)</th>
-              <th className="px-2 py-1.5 md:px-4 md:py-3">Heat Treatment (HRC)</th>
-              <th className="px-2 py-1.5 md:px-4 md:py-3">Remark</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-slate-200">
-            {data.length === 0 ? (
-              <tr><td colSpan={27} className="px-2 py-4 md:px-4 md:py-8 text-center text-slate-500">No pending records found.</td></tr>
-            ) : data.map((row: any) => {
-              const wo = row.timesheet?.routingProcess?.inProcess?.workOrder || {};
-              const mach = row.weldingMachine || {};
-              return (
-                <tr key={row.id} className="hover:bg-slate-50">
-                  <td className="px-2 py-1.5 md:px-4 md:py-3 text-center">
-                    <input 
-                      type="checkbox" 
-                      checked={selectedIds.includes(row.id)}
-                      onChange={(e) => handleSelectRow(row.id, e.target.checked)}
-                      className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 w-3 h-3 md:w-4 md:h-4"
-                    />
-                  </td>
-                  <td className="px-2 py-1.5 md:px-4 md:py-3 font-medium">{wo.workOrderNo}</td>
-                  <td className="px-2 py-1.5 md:px-4 md:py-3">{wo.customer?.customerName}</td>
-                  <td className="px-2 py-1.5 md:px-4 md:py-3">{wo.customerPoRef}</td>
-                  <td className="px-2 py-1.5 md:px-4 md:py-3">{wo.jobDescription}</td>
-                  <td className="px-2 py-1.5 md:px-4 md:py-3">{wo.quantity}</td>
-                  <td className="px-2 py-1.5 md:px-4 md:py-3">{wo.uom}</td>
-                  <td className="px-2 py-1.5 md:px-4 md:py-3">{row.timesheet?.employee?.name}</td>
-                  <td className="px-2 py-1.5 md:px-4 md:py-3">{row.timesheet?.timeIn ? formatDate(row.timesheet.timeIn) : ""}</td>
-                  <td className="px-2 py-1.5 md:px-4 md:py-3">{row.timesheet?.timeOut ? formatDate(row.timesheet.timeOut) : ""}</td>
-                  <td className="px-2 py-1.5 md:px-4 md:py-3">{mach.machineNo}</td>
-                  <td className="px-2 py-1.5 md:px-4 md:py-3">{mach.brand}</td>
-                  <td className="px-2 py-1.5 md:px-4 md:py-3">{mach.model}</td>
-                  <td className="px-2 py-1.5 md:px-4 md:py-3">{mach.current}</td>
-                  <td className="px-2 py-1.5 md:px-4 md:py-3">{mach.serialNo}</td>
-                  <td className="px-2 py-1.5 md:px-4 md:py-3">{row.typeOfJoint?.joint}</td>
-                  <td className="px-2 py-1.5 md:px-4 md:py-3">{row.electrodeType}</td>
-                  <td className="px-2 py-1.5 md:px-4 md:py-3">{row.weldingPosition}</td>
-                  <td className="px-2 py-1.5 md:px-4 md:py-3">{row.weldingJoint}</td>
-                  <td className="px-2 py-1.5 md:px-4 md:py-3">{row.weldingSizeMm}</td>
-                  <td className="px-2 py-1.5 md:px-4 md:py-3">{row.voltageVolts}</td>
-                  <td className="px-2 py-1.5 md:px-4 md:py-3">{row.currentAmp}</td>
-                  <td className="px-2 py-1.5 md:px-4 md:py-3">{row.coolingTimeMins}</td>
-                  <td className="px-2 py-1.5 md:px-4 md:py-3">{row.preHeatingC}</td>
-                  <td className="px-2 py-1.5 md:px-4 md:py-3">{row.postHeatingC}</td>
-                  <td className="px-2 py-1.5 md:px-4 md:py-3">{row.heatTreatmentHrc}</td>
-                  <td className="px-2 py-1.5 md:px-4 md:py-3">{row.remark}</td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-      </div>
-    );
-  };
-
-  const renderSprayPaintingTable = () => {
-    const data = parameters.sprayPainting;
-    return (
-      <div className="overflow-x-auto border rounded-lg bg-white custom-scrollbar">
-        <table className="w-full text-[9px] md:text-sm text-left whitespace-nowrap">
-          <thead className="text-[8px] md:text-xs text-slate-500 uppercase bg-slate-50 border-b">
-            <tr>
-              <th className="px-2 py-1.5 md:px-4 md:py-3 text-center" rowSpan={2}>
-                <input 
-                  type="checkbox" 
-                  checked={data.length > 0 && selectedIds.length === data.length}
-                  onChange={handleSelectAll}
-                  className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 w-3 h-3 md:w-4 md:h-4"
-                />
-              </th>
-              <th className="px-2 py-1.5 md:px-4 md:py-3 border-r" colSpan={13}>General Details</th>
-              <th className="px-2 py-1.5 md:px-4 md:py-3 border-r bg-blue-50/50" colSpan={7}>Surface Preparation</th>
-              <th className="px-2 py-1.5 md:px-4 md:py-3 border-r bg-green-50/50" colSpan={8}>Primer Coat</th>
-              <th className="px-2 py-1.5 md:px-4 md:py-3 bg-amber-50/50" colSpan={17}>Top Coat</th>
-            </tr>
-            <tr>
-              {/* General Details */}
-              <th className="px-2 py-1.5 md:px-4 md:py-2 border-r">Work Order No</th>
-              <th className="px-2 py-1.5 md:px-4 md:py-2 border-r">Customer</th>
-              <th className="px-2 py-1.5 md:px-4 md:py-2 border-r">Customer PO Ref</th>
-              <th className="px-2 py-1.5 md:px-4 md:py-2 border-r">Job Description</th>
-              <th className="px-2 py-1.5 md:px-4 md:py-2 border-r">Quantity</th>
-              <th className="px-2 py-1.5 md:px-4 md:py-2 border-r">UOM</th>
-              <th className="px-2 py-1.5 md:px-4 md:py-2 border-r">Employee</th>
-              <th className="px-2 py-1.5 md:px-4 md:py-2 border-r">Time IN</th>
-              <th className="px-2 py-1.5 md:px-4 md:py-2 border-r">Time OUT</th>
-              <th className="px-2 py-1.5 md:px-4 md:py-2 border-r">Paint Tank Pressure (psi)</th>
-              <th className="px-2 py-1.5 md:px-4 md:py-2 border-r">Spray Nozzle Size (Ø)</th>
-              <th className="px-2 py-1.5 md:px-4 md:py-2 border-r">Type of Paint</th>
-              <th className="px-2 py-1.5 md:px-4 md:py-2 border-r">Remark</th>
-              
-              {/* Surface Preparation */}
-              <th className="px-2 py-1.5 md:px-4 md:py-2 border-r bg-blue-50/50">Start Date Time</th>
-              <th className="px-2 py-1.5 md:px-4 md:py-2 border-r bg-blue-50/50">End Date Time</th>
-              <th className="px-2 py-1.5 md:px-4 md:py-2 border-r bg-blue-50/50">Weather</th>
-              <th className="px-2 py-1.5 md:px-4 md:py-2 border-r bg-blue-50/50">Temp</th>
-              <th className="px-2 py-1.5 md:px-4 md:py-2 border-r bg-blue-50/50">Humidity</th>
-              <th className="px-2 py-1.5 md:px-4 md:py-2 border-r bg-blue-50/50">Abrasive Type</th>
-              <th className="px-2 py-1.5 md:px-4 md:py-2 border-r bg-blue-50/50">Sandpaper Grit</th>
-
-              {/* Primer Coat */}
-              <th className="px-2 py-1.5 md:px-4 md:py-2 border-r bg-green-50/50">Start Date Time</th>
-              <th className="px-2 py-1.5 md:px-4 md:py-2 border-r bg-green-50/50">End Date Time</th>
-              <th className="px-2 py-1.5 md:px-4 md:py-2 border-r bg-green-50/50">Weather</th>
-              <th className="px-2 py-1.5 md:px-4 md:py-2 border-r bg-green-50/50">Temp</th>
-              <th className="px-2 py-1.5 md:px-4 md:py-2 border-r bg-green-50/50">Humidity</th>
-              <th className="px-2 py-1.5 md:px-4 md:py-2 border-r bg-green-50/50">Paint Batch No</th>
-              <th className="px-2 py-1.5 md:px-4 md:py-2 border-r bg-green-50/50">Expiry Date</th>
-              <th className="px-2 py-1.5 md:px-4 md:py-2 border-r bg-green-50/50">DFT Result</th>
-
-              {/* Top Coat */}
-              <th className="px-2 py-1.5 md:px-4 md:py-2 border-r bg-amber-50/50">Start Date Time</th>
-              <th className="px-2 py-1.5 md:px-4 md:py-2 border-r bg-amber-50/50">End Date Time</th>
-              <th className="px-2 py-1.5 md:px-4 md:py-2 border-r bg-amber-50/50">Weather</th>
-              <th className="px-2 py-1.5 md:px-4 md:py-2 border-r bg-amber-50/50">Temp</th>
-              <th className="px-2 py-1.5 md:px-4 md:py-2 border-r bg-amber-50/50">Humidity</th>
-              <th className="px-2 py-1.5 md:px-4 md:py-2 border-r bg-amber-50/50">Abrasive Type</th>
-              <th className="px-2 py-1.5 md:px-4 md:py-2 border-r bg-amber-50/50">Sandpaper Grit</th>
-              <th className="px-2 py-1.5 md:px-4 md:py-2 border-r bg-amber-50/50">Start Date Time 2</th>
-              <th className="px-2 py-1.5 md:px-4 md:py-2 border-r bg-amber-50/50">End Date Time 2</th>
-              <th className="px-2 py-1.5 md:px-4 md:py-2 border-r bg-amber-50/50">Weather 2</th>
-              <th className="px-2 py-1.5 md:px-4 md:py-2 border-r bg-amber-50/50">Temp 2</th>
-              <th className="px-2 py-1.5 md:px-4 md:py-2 border-r bg-amber-50/50">Humidity 2</th>
-              <th className="px-2 py-1.5 md:px-4 md:py-2 border-r bg-amber-50/50">Paint Batch No</th>
-              <th className="px-2 py-1.5 md:px-4 md:py-2 border-r bg-amber-50/50">Expiry Date</th>
-              <th className="px-2 py-1.5 md:px-4 md:py-2 border-r bg-amber-50/50">DFT Result</th>
-              <th className="px-2 py-1.5 md:px-4 md:py-2 border-r bg-amber-50/50">Adhesive Test</th>
-              <th className="px-2 py-1.5 md:px-4 md:py-2 bg-amber-50/50">Additional Remark</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-slate-200">
-            {data.length === 0 ? (
-              <tr><td colSpan={39} className="px-2 py-4 md:px-4 md:py-8 text-center text-slate-500">No pending records found.</td></tr>
-            ) : data.map((row: any) => {
-              const wo = row.timesheet?.routingProcess?.inProcess?.workOrder || {};
-              return (
-                <tr key={row.id} className="hover:bg-slate-50">
-                  <td className="px-2 py-1.5 md:px-4 md:py-3 text-center">
-                    <input 
-                      type="checkbox" 
-                      checked={selectedIds.includes(row.id)}
-                      onChange={(e) => handleSelectRow(row.id, e.target.checked)}
-                      className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 w-3 h-3 md:w-4 md:h-4"
-                    />
-                  </td>
-                  <td className="px-2 py-1.5 md:px-4 md:py-3 font-medium border-r">{wo.workOrderNo}</td>
-                  <td className="px-2 py-1.5 md:px-4 md:py-3 border-r">{wo.customer?.customerName}</td>
-                  <td className="px-2 py-1.5 md:px-4 md:py-3 border-r">{wo.customerPoRef}</td>
-                  <td className="px-2 py-1.5 md:px-4 md:py-3 border-r">{wo.jobDescription}</td>
-                  <td className="px-2 py-1.5 md:px-4 md:py-3 border-r">{wo.quantity}</td>
-                  <td className="px-2 py-1.5 md:px-4 md:py-3 border-r">{wo.uom}</td>
-                  <td className="px-2 py-1.5 md:px-4 md:py-3 border-r">{row.timesheet?.employee?.name}</td>
-                  <td className="px-2 py-1.5 md:px-4 md:py-3 border-r">{row.timesheet?.timeIn ? formatDate(row.timesheet.timeIn) : ""}</td>
-                  <td className="px-2 py-1.5 md:px-4 md:py-3">{row.timesheet?.timeOut ? formatDate(row.timesheet.timeOut) : ""}</td>
-                  <td className="px-2 py-1.5 md:px-4 md:py-3 border-r">{row.paintTankPressurePsi}</td>
-                  <td className="px-2 py-1.5 md:px-4 md:py-3 border-r">{row.sprayNozzleSize}</td>
-                  <td className="px-2 py-1.5 md:px-4 md:py-3 border-r">{row.typeOfPaint}</td>
-                  <td className="px-2 py-1.5 md:px-4 md:py-3 border-r">{row.remark}</td>
-                  
-                  {/* Surface Prep */}
-                  <td className="px-2 py-1.5 md:px-4 md:py-3 border-r bg-blue-50/10">{row.surfaceStartDatetime ? formatDate(row.surfaceStartDatetime) : ""}</td>
-                  <td className="px-2 py-1.5 md:px-4 md:py-3 border-r bg-blue-50/10">{row.surfaceEndDatetime ? formatDate(row.surfaceEndDatetime) : ""}</td>
-                  <td className="px-2 py-1.5 md:px-4 md:py-3 border-r bg-blue-50/10">{row.surfaceGeneralWeather}</td>
-                  <td className="px-2 py-1.5 md:px-4 md:py-3 border-r bg-blue-50/10">{row.surfaceEnvTemperature}</td>
-                  <td className="px-2 py-1.5 md:px-4 md:py-3 border-r bg-blue-50/10">{row.surfaceRelativeHumidity}</td>
-                  <td className="px-2 py-1.5 md:px-4 md:py-3 border-r bg-blue-50/10">{row.surfaceAbrasiveType}</td>
-                  <td className="px-2 py-1.5 md:px-4 md:py-3 border-r bg-blue-50/10">{row.surfaceSandpaperGrit}</td>
-
-                  {/* Primer */}
-                  <td className="px-2 py-1.5 md:px-4 md:py-3 border-r bg-green-50/10">{row.primerStartDatetime ? formatDate(row.primerStartDatetime) : ""}</td>
-                  <td className="px-2 py-1.5 md:px-4 md:py-3 border-r bg-green-50/10">{row.primerEndDatetime ? formatDate(row.primerEndDatetime) : ""}</td>
-                  <td className="px-2 py-1.5 md:px-4 md:py-3 border-r bg-green-50/10">{row.primerGeneralWeather}</td>
-                  <td className="px-2 py-1.5 md:px-4 md:py-3 border-r bg-green-50/10">{row.primerEnvTemperature}</td>
-                  <td className="px-2 py-1.5 md:px-4 md:py-3 border-r bg-green-50/10">{row.primerRelativeHumidity}</td>
-                  <td className="px-2 py-1.5 md:px-4 md:py-3 border-r bg-green-50/10">{row.primerPaintBatchNo}</td>
-                  <td className="px-2 py-1.5 md:px-4 md:py-3 border-r bg-green-50/10">{row.primerExpiryDate ? formatDateOnly(row.primerExpiryDate) : ""}</td>
-                  <td className="px-2 py-1.5 md:px-4 md:py-3 border-r bg-green-50/10">{row.primerDftMeasurement}</td>
-
-                  {/* Top Coat */}
-                  <td className="px-2 py-1.5 md:px-4 md:py-3 border-r bg-amber-50/10">{row.topcoatStartDatetime ? formatDate(row.topcoatStartDatetime) : ""}</td>
-                  <td className="px-2 py-1.5 md:px-4 md:py-3 border-r bg-amber-50/10">{row.topcoatEndDatetime ? formatDate(row.topcoatEndDatetime) : ""}</td>
-                  <td className="px-2 py-1.5 md:px-4 md:py-3 border-r bg-amber-50/10">{row.topcoatGeneralWeather}</td>
-                  <td className="px-2 py-1.5 md:px-4 md:py-3 border-r bg-amber-50/10">{row.topcoatEnvTemperature}</td>
-                  <td className="px-2 py-1.5 md:px-4 md:py-3 border-r bg-amber-50/10">{row.topcoatRelativeHumidity}</td>
-                  <td className="px-2 py-1.5 md:px-4 md:py-3 border-r bg-amber-50/10">{row.topcoatAbrasiveType}</td>
-                  <td className="px-2 py-1.5 md:px-4 md:py-3 border-r bg-amber-50/10">{row.topcoatSandpaperGrit}</td>
-                  <td className="px-2 py-1.5 md:px-4 md:py-3 border-r bg-amber-50/10">{row.topcoatStartDatetime2 ? formatDate(row.topcoatStartDatetime2) : ""}</td>
-                  <td className="px-2 py-1.5 md:px-4 md:py-3 border-r bg-amber-50/10">{row.topcoatEndDatetime2 ? formatDate(row.topcoatEndDatetime2) : ""}</td>
-                  <td className="px-2 py-1.5 md:px-4 md:py-3 border-r bg-amber-50/10">{row.topcoatGeneralWeather2}</td>
-                  <td className="px-2 py-1.5 md:px-4 md:py-3 border-r bg-amber-50/10">{row.topcoatEnvTemperature2}</td>
-                  <td className="px-2 py-1.5 md:px-4 md:py-3 border-r bg-amber-50/10">{row.topcoatRelativeHumidity2}</td>
-                  <td className="px-2 py-1.5 md:px-4 md:py-3 border-r bg-amber-50/10">{row.topcoatPaintBatchNo}</td>
-                  <td className="px-2 py-1.5 md:px-4 md:py-3 border-r bg-amber-50/10">{row.topcoatExpiryDate ? formatDateOnly(row.topcoatExpiryDate) : ""}</td>
-                  <td className="px-2 py-1.5 md:px-4 md:py-3 border-r bg-amber-50/10">{row.topcoatDftMeasurement}</td>
-                  <td className="px-2 py-1.5 md:px-4 md:py-3 border-r bg-amber-50/10">{row.topcoatAdhesiveTestResult}</td>
-                  <td className="px-2 py-1.5 md:px-4 md:py-3 bg-amber-50/10">{row.additionalRemark}</td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-      </div>
-    );
-  };
-
-  const renderMachiningTable = () => {
-    const data = parameters.machining;
-    return (
-      <div className="overflow-x-auto border rounded-lg bg-white custom-scrollbar">
-        <table className="w-full text-[9px] md:text-sm text-left whitespace-nowrap">
-          <thead className="text-[8px] md:text-xs text-slate-500 uppercase bg-slate-50 border-b">
-            <tr>
-              <th className="px-2 py-1.5 md:px-4 md:py-3 text-center">
-                <input 
-                  type="checkbox" 
-                  checked={data.length > 0 && selectedIds.length === data.length}
-                  onChange={handleSelectAll}
-                  className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 w-3 h-3 md:w-4 md:h-4"
-                />
-              </th>
-              <th className="px-2 py-1.5 md:px-4 md:py-3">Work Order No</th>
-              <th className="px-2 py-1.5 md:px-4 md:py-3">Customer</th>
-              <th className="px-2 py-1.5 md:px-4 md:py-3">Customer PO Ref</th>
-              <th className="px-2 py-1.5 md:px-4 md:py-3">Job Description</th>
-              <th className="px-2 py-1.5 md:px-4 md:py-3">Quantity</th>
-              <th className="px-2 py-1.5 md:px-4 md:py-3">UOM</th>
-              <th className="px-2 py-1.5 md:px-4 md:py-3">Employee</th>
-              <th className="px-2 py-1.5 md:px-4 md:py-3">Time IN</th>
-              <th className="px-2 py-1.5 md:px-4 md:py-3">Time OUT</th>
-              <th className="px-2 py-1.5 md:px-4 md:py-3">Machine No / Name</th>
-              <th className="px-2 py-1.5 md:px-4 md:py-3">Machine Type</th>
-              <th className="px-2 py-1.5 md:px-4 md:py-3">Machine Serial No</th>
-              <th className="px-2 py-1.5 md:px-4 md:py-3">Brand</th>
-              <th className="px-2 py-1.5 md:px-4 md:py-3">Model</th>
-              <th className="px-2 py-1.5 md:px-4 md:py-3">Operation Type</th>
-              <th className="px-2 py-1.5 md:px-4 md:py-3">CNC Program No</th>
-              <th className="px-2 py-1.5 md:px-4 md:py-3">Test Run</th>
-              <th className="px-2 py-1.5 md:px-4 md:py-3">Special Tooling</th>
-              <th className="px-2 py-1.5 md:px-4 md:py-3">Part Runtime (Hr)</th>
-              <th className="px-2 py-1.5 md:px-4 md:py-3">Part Runtime (Mins)</th>
-              <th className="px-2 py-1.5 md:px-4 md:py-3">Tool List</th>
-              <th className="px-2 py-1.5 md:px-4 md:py-3">Remark</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-slate-200">
-            {data.length === 0 ? (
-              <tr><td colSpan={23} className="px-2 py-4 md:px-4 md:py-8 text-center text-slate-500">No pending records found.</td></tr>
-            ) : data.map((row: any) => {
-              const wo = row.timesheet?.routingProcess?.inProcess?.workOrder || {};
-              const mach = row.machine || {};
-              return (
-                <tr key={row.id} className="hover:bg-slate-50">
-                  <td className="px-2 py-1.5 md:px-4 md:py-3 text-center">
-                    <input 
-                      type="checkbox" 
-                      checked={selectedIds.includes(row.id)}
-                      onChange={(e) => handleSelectRow(row.id, e.target.checked)}
-                      className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 w-3 h-3 md:w-4 md:h-4"
-                    />
-                  </td>
-                  <td className="px-2 py-1.5 md:px-4 md:py-3 font-medium">{wo.workOrderNo}</td>
-                  <td className="px-2 py-1.5 md:px-4 md:py-3">{wo.customer?.customerName}</td>
-                  <td className="px-2 py-1.5 md:px-4 md:py-3">{wo.customerPoRef}</td>
-                  <td className="px-2 py-1.5 md:px-4 md:py-3">{wo.jobDescription}</td>
-                  <td className="px-2 py-1.5 md:px-4 md:py-3">{wo.quantity}</td>
-                  <td className="px-2 py-1.5 md:px-4 md:py-3">{wo.uom}</td>
-                  <td className="px-2 py-1.5 md:px-4 md:py-3">{row.timesheet?.employee?.name}</td>
-                  <td className="px-2 py-1.5 md:px-4 md:py-3">{row.timesheet?.timeIn ? formatDate(row.timesheet.timeIn) : ""}</td>
-                  <td className="px-2 py-1.5 md:px-4 md:py-3">{row.timesheet?.timeOut ? formatDate(row.timesheet.timeOut) : ""}</td>
-                  <td className="px-2 py-1.5 md:px-4 md:py-3">{mach.machineNo}</td>
-                  <td className="px-2 py-1.5 md:px-4 md:py-3">{mach.machineType}</td>
-                  <td className="px-2 py-1.5 md:px-4 md:py-3">{mach.serialNo}</td>
-                  <td className="px-2 py-1.5 md:px-4 md:py-3">{mach.brand}</td>
-                  <td className="px-2 py-1.5 md:px-4 md:py-3">{mach.model}</td>
-                  <td className="px-2 py-1.5 md:px-4 md:py-3">{mach.operationType}</td>
-                  <td className="px-2 py-1.5 md:px-4 md:py-3">{row.cncProgramNo}</td>
-                  <td className="px-2 py-1.5 md:px-4 md:py-3">{row.testRun}</td>
-                  <td className="px-2 py-1.5 md:px-4 md:py-3">{row.specialTooling}</td>
-                  <td className="px-2 py-1.5 md:px-4 md:py-3">{row.partRuntimeHr}</td>
-                  <td className="px-2 py-1.5 md:px-4 md:py-3">{row.partRuntimeMins}</td>
-                  <td className="px-2 py-1.5 md:px-4 md:py-3">
-                    <button 
-                      onClick={() => setActiveToolList(row.toolLists || [])}
-                      className="text-blue-600 hover:text-blue-800 underline"
-                    >
-                      View ({row.toolLists?.length || 0})
-                    </button>
-                  </td>
-                  <td className="px-2 py-1.5 md:px-4 md:py-3">{row.remark}</td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-      </div>
-    );
+    if (res.success) {
+      toast.success(`${res.count} record${res.count === 1 ? "" : "s"} confirmed.`);
+      setSelectedIds([]);
+      setExpanded(null);
+    } else {
+      toast.error(res.error);
+    }
   };
 
   return (
-    <div className="p-2 md:p-6">
-      {toastMessage && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-          <div className={`p-4 md:p-6 rounded-2xl shadow-2xl flex items-center gap-2 md:gap-4 animate-in zoom-in-95 duration-200 ${
-            toastMessage.type === "success" 
-              ? "bg-white border-2 border-emerald-500 text-slate-800" 
-              : "bg-white border-2 border-rose-500 text-slate-800"
-          }`}>
-            <div className={`p-2 md:p-3 rounded-full ${toastMessage.type === "success" ? "bg-emerald-100" : "bg-rose-100"}`}>
-              {toastMessage.type === "success" 
-                ? <Check className="w-5 h-5 md:w-7 md:h-7 text-emerald-600" /> 
-                : <AlertCircle className="w-5 h-5 md:w-7 md:h-7 text-rose-600" />
-              }
-            </div>
-            <span className="font-semibold text-sm md:text-lg">{toastMessage.text}</span>
-          </div>
+    <div className="space-y-4 pb-2">
+      <div className="flex min-w-0 items-center gap-3">
+        <span className="hidden h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-indigo-600 to-violet-600 text-white shadow-sm shadow-indigo-600/20 sm:inline-flex">
+          <SlidersHorizontal size={18} />
+        </span>
+        <div className="min-w-0">
+          <nav className="mb-0.5 flex items-center gap-1 text-[11px] text-slate-400">
+            <Link href="/dashboard" className="hover:text-slate-600">Dashboard</Link>
+            <span>/</span>
+            <span>Production</span>
+            <span>/</span>
+            <span className="text-slate-500">Process Parameter Confirmation</span>
+          </nav>
+          <h1 className="text-lg font-semibold leading-tight text-slate-900">Process Parameter Confirmation</h1>
+          <p className="text-xs text-slate-500">
+            Supervisor sign-off on parameters captured at Production Terminal scan-out. Values are read-only; edit them on the Work Order.
+          </p>
         </div>
-      )}
-
-      <div className="mb-2 md:mb-6">
-        <h1 className="text-base md:text-2xl font-bold text-slate-800">Process Parameter Confirmation</h1>
-        <p className="text-[10px] md:text-sm text-slate-500 mt-0.5 md:mt-1">Review and confirm pending process parameters submitted by operations.</p>
       </div>
 
-      <div className="bg-white rounded-lg md:rounded-xl shadow-sm border border-slate-200 overflow-hidden flex flex-col h-[calc(100vh-100px)] md:h-[calc(100vh-140px)]">
-        
-        {/* Tabs */}
-        <div className="flex border-b border-slate-200 bg-slate-50 overflow-x-auto custom-scrollbar">
-          {(["Welding", "SprayPainting", "Machining"] as const).map((tab) => (
+      <div className="grid grid-cols-3 gap-2" role="tablist" aria-label="Parameter type">
+        {TYPES.map((t) => {
+          const active = activeTab === t.key;
+          const n = parameters[t.key].length;
+          const Icon = t.icon;
+          return (
             <button
-              key={tab}
-              onClick={() => handleTabChange(tab)}
-              className={`px-3 py-2 md:px-6 md:py-3.5 text-[10px] md:text-sm font-medium transition-colors whitespace-nowrap ${
-                activeTab === tab 
-                  ? "bg-white border-b-2 border-indigo-600 text-indigo-700" 
-                  : "text-slate-600 hover:text-slate-900 hover:bg-slate-100"
+              key={t.key}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              onClick={() => switchTab(t.key)}
+              title={t.hint}
+              className={`relative flex min-w-0 items-center gap-2.5 overflow-hidden rounded-lg border px-3 py-2 pl-3.5 text-left transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40 ${
+                active ? "border-indigo-300 bg-indigo-50/60 shadow-sm ring-1 ring-indigo-500/15" : "border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50"
               }`}
             >
-              {tab === "SprayPainting" ? "Spray Painting" : tab}
-              <span className={`ml-1.5 md:ml-2 inline-flex items-center justify-center px-1.5 py-0.5 md:px-2 md:py-0.5 rounded-full text-[8px] md:text-xs font-semibold ${
-                activeTab === tab ? "bg-indigo-100 text-indigo-700" : "bg-slate-200 text-slate-600"
-              }`}>
-                {tab === "Welding" && parameters.welding.length}
-                {tab === "SprayPainting" && parameters.sprayPainting.length}
-                {tab === "Machining" && parameters.machining.length}
+              <span className={`absolute inset-y-0 left-0 w-[3px] ${TONES[t.tone].bar}`} />
+              <span className={`hidden h-8 w-8 shrink-0 items-center justify-center rounded-lg ring-1 ring-inset sm:inline-flex ${TONES[t.tone].tile}`}>
+                <Icon size={15} />
+              </span>
+              <span className="min-w-0">
+                <span className={`block truncate text-[11px] font-medium ${active ? "text-indigo-700" : "text-slate-500"}`}>{t.label}</span>
+                <span className={`block text-base font-semibold leading-tight tabular-nums ${active ? "text-indigo-900" : "text-slate-900"} ${n === 0 ? "opacity-40" : ""}`}>
+                  {n}
+                  <span className="ml-1 text-[11px] font-normal text-slate-400">pending</span>
+                </span>
               </span>
             </button>
-          ))}
-        </div>
+          );
+        })}
+      </div>
 
-        {/* Action Bar */}
-        <div className="p-2 md:p-4 bg-white border-b border-slate-200 flex flex-wrap gap-2 md:gap-4 items-center justify-between">
-          <div className="flex flex-wrap items-center gap-2 md:gap-4 text-[10px] md:text-sm">
-            <span className="font-medium text-slate-700">{selectedIds.length} selected</span>
-            <div className="h-4 md:h-6 w-px bg-slate-300"></div>
-            
-            <div className="flex items-center gap-1.5 md:gap-2">
-              <label className="text-slate-600 font-medium whitespace-nowrap">Confirm By:</label>
-              <SearchableSelect 
-                value={confirmBy} 
-                onChange={(e) => setConfirmBy(e.target.value)}
-                className="rounded border-slate-300 py-1 md:py-1.5 pl-2 md:pl-3 pr-6 md:pr-8 text-[10px] md:text-sm focus:border-indigo-500 focus:ring-indigo-500 min-w-[120px] md:min-w-[200px]"
-              >
-                <option value="">-- Select Employee --</option>
-                {options.employees.map((emp: any) => (
-                  <option key={emp.id} value={emp.id}>{emp.name}</option>
-                ))}
-              </SearchableSelect>
+      <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
+        <SearchBar
+          value={search}
+          onChange={setSearch}
+          placeholder="Search by WO No, Customer, Job or Operator..."
+          refreshing={false}
+          hasFilters={hasFilters}
+          onClear={() => setSearch("")}
+        />
+
+        {visible.length === 0 ? (
+          hasFilters ? (
+            <EmptyState
+              icon={SearchX}
+              tone="slate"
+              title="No records match this search"
+              action={
+                <button type="button" onClick={() => setSearch("")} className={buttonClass("secondary", "md")}>
+                  Clear search
+                </button>
+              }
+            />
+          ) : (
+            <EmptyState
+              icon={ClipboardCheck}
+              tone="emerald"
+              title={`No ${activeType.label.toLowerCase()} parameters waiting`}
+              description="Records appear here when an operator scans out of a routing step that captures process parameters."
+            />
+          )
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-[13px]">
+              <thead>
+                <tr className="border-b border-slate-100 bg-slate-50/70 text-[11px] font-medium uppercase tracking-wide text-slate-500">
+                  <th className="w-10 py-2 pl-4 pr-1">
+                    <input
+                      type="checkbox"
+                      aria-label="Select all"
+                      checked={allVisibleSelected}
+                      ref={(el) => {
+                        if (el) el.indeterminate = !allVisibleSelected && someVisibleSelected;
+                      }}
+                      onChange={toggleAll}
+                      className={checkboxClass}
+                    />
+                  </th>
+                  <th className="px-3 py-2 font-medium">WO No</th>
+                  <th className="hidden px-3 py-2 font-medium md:table-cell">Customer / Job</th>
+                  <th className="px-3 py-2 font-medium">Operator</th>
+                  <th className="hidden px-3 py-2 font-medium sm:table-cell">Time</th>
+                  <th className="hidden px-3 py-2 text-right font-medium sm:table-cell">Qty</th>
+                  <th className="hidden px-3 py-2 font-medium lg:table-cell">Key parameters</th>
+                  <th className="w-24 px-4 py-2 text-right font-medium">Details</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {visible.map((r) => {
+                  const isSel = selected.includes(r.id);
+                  const isOpen = expanded === r.id;
+                  const dur = duration(r.timeIn, r.timeOut);
+                  return (
+                    <React.Fragment key={r.id}>
+                      <tr
+                        className={`group align-top transition-colors ${isSel ? "bg-indigo-50/50 shadow-[inset_3px_0_0_0_rgb(99_102_241)]" : "hover:bg-slate-50/70"}`}
+                      >
+                        <td className="py-2.5 pl-4 pr-1">
+                          <input type="checkbox" aria-label={`Select ${r.workOrderNo}`} checked={isSel} onChange={() => toggleRow(r.id)} className={checkboxClass} />
+                        </td>
+                        <td className="px-3 py-2">
+                          <span className="whitespace-nowrap font-mono text-[13px] font-semibold text-slate-900">{r.workOrderNo}</span>
+                          {r.customerPoRef && <p className="text-[11px] text-slate-400">PO {r.customerPoRef}</p>}
+                        </td>
+                        <td className="hidden max-w-[260px] px-3 py-2 md:table-cell">
+                          <p className="truncate font-medium text-slate-800" title={r.customerName}>{r.customerName}</p>
+                          <p className="truncate text-[11px] text-slate-500" title={r.jobDescription}>{r.jobDescription}</p>
+                        </td>
+                        <td className="px-3 py-2">
+                          <div className="flex min-w-0 max-w-[180px] items-center gap-2" title={r.operator}>
+                            <InitialsAvatar name={r.operator} />
+                            <span className="truncate text-slate-700">{r.operator}</span>
+                          </div>
+                        </td>
+                        <td className="hidden whitespace-nowrap px-3 py-2 text-xs sm:table-cell">
+                          <p className="text-slate-700">
+                            {fmtTime(r.timeIn)} <span className="text-slate-300">→</span> {fmtTime(r.timeOut)}
+                          </p>
+                          <p className="text-[11px] text-slate-400">
+                            {fmtDate(r.timeIn)}
+                            {dur && <> · {dur}</>}
+                          </p>
+                        </td>
+                        <td className="hidden whitespace-nowrap px-3 py-2 text-right text-xs sm:table-cell">
+                          <span className="font-semibold tabular-nums text-slate-800">{r.completedQty ?? "—"}</span>
+                          <span className="tabular-nums text-slate-400"> / {r.woQty ?? "—"}</span>
+                          {r.uom && <p className="text-[10px] uppercase text-slate-400">{r.uom}</p>}
+                        </td>
+                        <td className="hidden px-3 py-2 lg:table-cell">
+                          {r.summary.length === 0 ? (
+                            <span className="text-xs text-slate-400">—</span>
+                          ) : (
+                            <div className="flex max-w-[340px] flex-wrap gap-1">
+                              {r.summary.map((s) => (
+                                <span key={s.label} className="inline-flex items-center gap-1 rounded-md bg-slate-100 px-1.5 py-0.5 text-[11px] text-slate-700">
+                                  <span className="text-slate-400">{s.label}</span>
+                                  <span className="font-medium">{s.value}</span>
+                                </span>
+                              ))}
+                            </div>
+                          )}
+                        </td>
+                        <td className="px-4 py-2 text-right">
+                          <button
+                            type="button"
+                            onClick={() => setExpanded(isOpen ? null : r.id)}
+                            aria-expanded={isOpen}
+                            className={buttonClass(isOpen ? "link" : "secondary", "sm")}
+                          >
+                            {isOpen ? "Hide" : "View"}
+                            <ChevronDown size={12} className={`transition-transform ${isOpen ? "rotate-180" : ""}`} />
+                          </button>
+                        </td>
+                      </tr>
+                      {isOpen && (
+                        <tr className="bg-slate-50/60">
+                          <td colSpan={8} className="px-4 pb-4 pt-2">
+                            <ParamDetails row={r} />
+                          </td>
+                        </tr>
+                      )}
+                    </React.Fragment>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+
+        {rows.length > 0 && (
+          <div className="sticky bottom-0 z-10 flex flex-col gap-3 border-t border-slate-200 bg-white/95 px-4 py-3 backdrop-blur sm:flex-row sm:items-end">
+            <div className="flex items-center gap-2 sm:self-center">
+              <Badge tone={selected.length ? "indigo" : "slate"} size="md">
+                {selected.length} selected
+              </Badge>
+              <span className="hidden text-[11px] text-slate-400 md:inline">of {rows.length} {activeType.label.toLowerCase()}</span>
             </div>
-
-            {activeTab === "SprayPainting" && (
-              <div className="flex items-center gap-1.5 md:gap-2 ml-0 md:ml-4">
-                <label className="text-slate-600 font-medium whitespace-nowrap">Elcometer:</label>
-                <SearchableSelect 
-                  value={elcometerId} 
-                  onChange={(e) => setElcometerId(e.target.value)}
-                  className="rounded border-slate-300 py-1 md:py-1.5 pl-2 md:pl-3 pr-6 md:pr-8 text-[10px] md:text-sm focus:border-indigo-500 focus:ring-indigo-500 min-w-[100px] md:min-w-[150px]"
-                >
-                  <option value="">-- Select --</option>
-                  {options.elcometers.map((elc: any) => (
-                    <option key={elc.id} value={elc.id}>{elc.serialNo}</option>
+            <div className="grid flex-1 grid-cols-1 gap-2 sm:ml-auto sm:max-w-xl sm:grid-cols-2">
+              <div className={isSpray ? "" : "sm:col-start-2"}>
+                <label className={labelSmClass}>
+                  Confirm By<span className="ml-0.5 text-rose-500">*</span>
+                </label>
+                <SearchableSelect value={confirmBy} onChange={(e) => setConfirmBy(e.target.value)} className={`${selectTriggerClass} w-full`} dropdownPosition="top">
+                  <option value="">Select employee…</option>
+                  {options.employees.map((emp) => (
+                    <option key={emp.id} value={emp.id}>
+                      {emp.name}
+                    </option>
                   ))}
                 </SearchableSelect>
               </div>
-            )}
-          </div>
-          
-          <button
-            onClick={handleConfirm}
-            disabled={isSubmitting || selectedIds.length === 0}
-            className={`px-3 py-1.5 md:px-4 md:py-2 text-[10px] md:text-sm font-semibold rounded-md md:rounded-lg transition-colors flex items-center gap-1.5 md:gap-2 ${
-              isSubmitting || selectedIds.length === 0
-                ? "bg-slate-100 text-slate-400 cursor-not-allowed"
-                : "bg-indigo-600 text-white hover:bg-indigo-700 shadow-sm"
-            }`}
-          >
-            {isSubmitting && <div className="h-3 w-3 md:h-4 md:w-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />}
-            Confirm Selected
-          </button>
-        </div>
-
-        {/* Table Content */}
-        <div className="flex-1 overflow-auto bg-slate-50/50 p-4">
-          {activeTab === "Welding" && renderWeldingTable()}
-          {activeTab === "SprayPainting" && renderSprayPaintingTable()}
-          {activeTab === "Machining" && renderMachiningTable()}
-        </div>
-
-      </div>
-
-      {/* Tool List Modal */}
-      {activeToolList && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-sm p-4">
-          <div className="bg-white rounded-lg md:rounded-xl shadow-xl max-w-md w-full overflow-hidden flex flex-col">
-            <div className="px-4 py-3 md:px-6 md:py-4 border-b border-slate-200 flex justify-between items-center bg-slate-50">
-              <h3 className="font-bold text-xs md:text-sm text-slate-800">Process Parameter Confirmation – Machining – Tool List</h3>
-              <button 
-                onClick={() => setActiveToolList(null)}
-                className="text-slate-400 hover:text-slate-600 transition-colors"
-              >
-                &times;
-              </button>
-            </div>
-            <div className="p-2 md:p-6 max-h-[60vh] overflow-y-auto">
-              {activeToolList.length === 0 ? (
-                <p className="text-[10px] md:text-sm text-slate-500 text-center py-4">No tools recorded.</p>
-              ) : (
-                <table className="w-full text-[10px] md:text-sm text-left border">
-                  <thead className="bg-slate-50 border-b">
-                    <tr>
-                      <th className="px-2 py-1 md:px-4 md:py-2 w-16 text-center">SN</th>
-                      <th className="px-2 py-1 md:px-4 md:py-2">Tool List</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y">
-                    {activeToolList.map((t: any, idx: number) => (
-                      <tr key={t.id || idx} className="hover:bg-slate-50">
-                        <td className="px-2 py-1 md:px-4 md:py-2 text-center text-slate-500">{idx + 1}</td>
-                        <td className="px-2 py-1 md:px-4 md:py-2 font-medium">{t.toolValue}</td>
-                      </tr>
+              {isSpray && (
+                <div className="sm:col-start-1 sm:row-start-1">
+                  <label className={labelSmClass}>
+                    Elcometer Serial No<span className="ml-0.5 text-rose-500">*</span>
+                  </label>
+                  <SearchableSelect value={elcometerId} onChange={(e) => setElcometerId(e.target.value)} className={`${selectTriggerClass} w-full`} dropdownPosition="top">
+                    <option value="">Select elcometer…</option>
+                    {options.elcometers.map((elc) => (
+                      <option key={elc.id} value={elc.id}>
+                        {elc.serialNo}
+                      </option>
                     ))}
-                  </tbody>
-                </table>
+                  </SearchableSelect>
+                </div>
               )}
             </div>
-            <div className="px-4 py-3 md:px-6 md:py-4 border-t border-slate-200 bg-slate-50 flex justify-end">
-              <button 
-                onClick={() => setActiveToolList(null)}
-                className="px-3 py-1.5 md:px-4 md:py-2 bg-slate-200 hover:bg-slate-300 text-slate-700 rounded-md md:rounded-lg text-[10px] md:text-sm font-medium transition-colors"
-              >
-                Close
-              </button>
-            </div>
+            <button type="button" onClick={handleConfirm} disabled={isSubmitting || selected.length === 0} className={buttonClass("primary", "md", "sm:min-w-[120px]")}>
+              {isSubmitting ? <Loader2 size={14} className="animate-spin" /> : <CheckCheck size={14} />}
+              Confirm{selected.length > 0 ? ` (${selected.length})` : ""}
+            </button>
           </div>
-        </div>
-      )}
+        )}
+      </div>
 
+      {visible.length > 0 && (
+        <p className="px-1 text-[11px] text-slate-400">
+          Showing <span className="font-medium tabular-nums text-slate-600">{visible.length}</span> of{" "}
+          <span className="font-medium tabular-nums text-slate-600">{rows.length}</span> pending {activeType.label.toLowerCase()} records
+        </p>
+      )}
+    </div>
+  );
+}
+
+function ParamDetails({ row }: { row: ParamRow }) {
+  const general: ParamField[] = [
+    { label: "Customer", value: row.customerName },
+    { label: "Customer PO Ref", value: row.customerPoRef },
+    { label: "Job Description", value: row.jobDescription, wide: true },
+    { label: "Completed / WO Qty", value: `${row.completedQty ?? "—"} / ${row.woQty ?? "—"} ${row.uom}`.trim() },
+    { label: "Employee", value: row.operator },
+    { label: "Time IN", value: row.timeIn, fmt: "dt" },
+    { label: "Time OUT", value: row.timeOut, fmt: "dt" },
+  ];
+  const sections = [{ title: "Work order & timesheet", fields: general }, ...row.sections];
+
+  return (
+    <div className="grid gap-3 xl:grid-cols-2">
+      {sections.map((s) => (
+        <section key={s.title} className="rounded-lg border border-slate-200 bg-white">
+          <h3 className="border-b border-slate-100 px-3 py-1.5 text-[11px] font-semibold uppercase tracking-wide text-slate-500">{s.title}</h3>
+          <dl className="grid grid-cols-2 gap-x-4 gap-y-2 p-3 sm:grid-cols-3">
+            {s.fields.map((f, i) => (
+              <div key={`${f.label}-${i}`} className={`min-w-0 ${f.wide ? "col-span-2 sm:col-span-3" : ""}`}>
+                <dt className="truncate text-[11px] text-slate-400">{f.label}</dt>
+                <dd className={`break-words text-[13px] ${f.value ? "text-slate-800" : "text-slate-300"}`}>{fieldValue(f)}</dd>
+              </div>
+            ))}
+          </dl>
+        </section>
+      ))}
+
+      {row.toolList && (
+        <section className="rounded-lg border border-slate-200 bg-white">
+          <h3 className="flex items-center justify-between border-b border-slate-100 px-3 py-1.5 text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+            Tool list
+            <span className="font-normal normal-case tracking-normal text-slate-400">{row.toolList.length} tools</span>
+          </h3>
+          {row.toolList.length === 0 ? (
+            <p className="px-3 py-4 text-center text-xs text-slate-400">No tools recorded.</p>
+          ) : (
+            <ol className="flex flex-wrap gap-1.5 p-3">
+              {row.toolList.map((t, i) => (
+                <li key={i} className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-[12px]">
+                  <span className="tabular-nums text-slate-400">{i + 1}</span>
+                  <span className="font-medium tabular-nums text-slate-800">{t}</span>
+                </li>
+              ))}
+            </ol>
+          )}
+        </section>
+      )}
     </div>
   );
 }

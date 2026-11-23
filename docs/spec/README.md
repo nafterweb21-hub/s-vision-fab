@@ -84,6 +84,7 @@ Two purchase flavors, each can be **with-WO** or **without-WO**:
 | [qc-and-ncr.md](qc-and-ncr.md) | Process Parameter Confirmation, QC Approval, Non-Conformance Report |
 | [purchasing.md](purchasing.md) | Purchase Requisition, Purchase Order, PO Approval, Goods Receive, Goods Return |
 | [subcon.md](subcon.md) | PO-Subcon, PO-Subcon Approval, Subcon Request Form, Subcon Return Tracking |
+| [job-work.md](job-work.md) | Job Work Inward (customer-owned material in), Job Work Return (back out / scrapped), pending balance |
 | [delivery-and-coc.md](delivery-and-coc.md) | Delivery Order, Certificate of Conformity (4 types) |
 | [printouts.md](printouts.md) | All PDF/label printouts: WO, Delivery Label, NCR, PO, PO-Subcon, SRF, COC×3, PR |
 | [reports.md](reports.md) | Sales, Work Order Costing, NCR, Purchasing, Subcon Purchasing reports |

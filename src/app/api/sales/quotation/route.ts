@@ -28,6 +28,7 @@ export async function GET(request: Request) {
       include: {
         customer: { select: { customerName: true } },
         salesperson: { select: { name: true } },
+        preparedBy: { select: { name: true } },
         currency: { select: { code: true } },
         taxType: { select: { taxType: true, taxRate: true } },
       },

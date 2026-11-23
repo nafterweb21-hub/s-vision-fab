@@ -3,100 +3,47 @@
 import { prisma } from "@/lib/prisma";
 import { revalidatePath } from "next/cache";
 import { checkAndCompleteRoutingProcess } from "@/app/terminal/actions";
-
 import { RecordStatus } from "@/lib/status";
-export async function getPendingParameters() {
-  const commonWhere = {
-    status: "Pending", // Fetch those created by scanOut
-  };
+import { machiningRow, sprayRow, weldingRow, type ParamRow, type ParamType } from "./rows";
+
+const timesheetInclude = {
+  timesheet: {
+    include: {
+      employee: true,
+      routingProcess: {
+        include: { inProcess: { include: { workOrder: { include: { customer: true } } } } },
+      },
+    },
+  },
+} as const;
+
+export async function getPendingParameters(): Promise<Record<ParamType, ParamRow[]>> {
+  const where = { status: "Pending" }; // created by Production Terminal scan-out
 
   const [welding, sprayPainting, machining] = await Promise.all([
     prisma.processParameterWelding.findMany({
-      where: commonWhere,
-      include: {
-        timesheet: {
-          include: {
-            employee: true,
-            routingProcess: {
-              include: {
-                inProcess: {
-                  include: {
-                    workOrder: {
-                      include: {
-                        customer: true,
-                      },
-                    },
-                  },
-                },
-              },
-            },
-          },
-        },
-        typeOfJoint: true,
-        weldingMachine: true,
-      },
+      where,
+      include: { ...timesheetInclude, typeOfJoint: true, weldingMachine: true, materialTypes: true, weldingTypes: true },
       orderBy: { createdAt: "desc" },
     }),
     prisma.processParameterSprayPainting.findMany({
-      where: commonWhere,
-      include: {
-        timesheet: {
-          include: {
-            employee: true,
-            routingProcess: {
-              include: {
-                inProcess: {
-                  include: {
-                    workOrder: {
-                      include: {
-                        customer: true,
-                      },
-                    },
-                  },
-                },
-              },
-            },
-          },
-        },
-      },
+      where,
+      include: timesheetInclude,
       orderBy: { createdAt: "desc" },
     }),
     prisma.processParameterMachining.findMany({
-      where: commonWhere,
-      include: {
-        timesheet: {
-          include: {
-            employee: true,
-            routingProcess: {
-              include: {
-                inProcess: {
-                  include: {
-                    workOrder: {
-                      include: {
-                        customer: true,
-                      },
-                    },
-                  },
-                },
-              },
-            },
-          },
-        },
-        machine: true,
-        toolLists: true,
-      },
+      where,
+      include: { ...timesheetInclude, machine: true, toolLists: true },
       orderBy: { createdAt: "desc" },
     }),
   ]);
-  console.log("Fetching Pending Confirmation Records...");
-  console.log(`Welding: ${welding.length} records`);
-  console.log(`Spray Painting: ${sprayPainting.length} records`);
-  console.log(`Machining: ${machining.length} records`);
 
+  // Round-trip through JSON so Decimal / Date values become plain strings.
+  const plain = <T,>(v: T) => JSON.parse(JSON.stringify(v));
   return {
-    welding: JSON.parse(JSON.stringify(welding)),
-    sprayPainting: JSON.parse(JSON.stringify(sprayPainting)),
-    machining: JSON.parse(JSON.stringify(machining)),
+    Welding: plain(welding).map(weldingRow),
+    SprayPainting: plain(sprayPainting).map(sprayRow),
+    Machining: plain(machining).map(machiningRow),
   };
 }
 
@@ -113,75 +60,60 @@ export async function getConfirmationOptions() {
       orderBy: { serialNo: "asc" },
     }),
   ]);
-
-  return {
-    employees,
-    elcometers,
-  };
+  return { employees, elcometers };
 }
 
 export async function confirmParameters(
-  type: "Welding" | "SprayPainting" | "Machining",
+  type: ParamType,
   ids: string[],
   employeeId: string,
   elcometerId?: string
-) {
+): Promise<{ success: true; count: number } | { success: false; error: string }> {
   try {
-    const data: any = {
-      status: "Confirmed",
-      confirmedById: employeeId,
-      confirmedDate: new Date(),
-    };
+    if (!ids.length) return { success: false, error: "Select at least one record." };
+    if (!employeeId) return { success: false, error: "Select who is confirming." };
 
-    if (type === "SprayPainting" && elcometerId) {
+    const data: {
+      status: string;
+      confirmedById: string;
+      confirmedDate: Date;
+      elcometerSerialNoId?: string;
+      elcometerName?: string;
+    } = { status: "Confirmed", confirmedById: employeeId, confirmedDate: new Date() };
+
+    if (type === "SprayPainting") {
+      if (!elcometerId) return { success: false, error: "Elcometer Serial No is required for Spray Painting." };
+      const elc = await prisma.elcometerProfile.findUnique({ where: { id: elcometerId }, select: { serialNo: true } });
+      if (!elc) return { success: false, error: "Selected elcometer no longer exists." };
       data.elcometerSerialNoId = elcometerId;
+      data.elcometerName = elc.serialNo;
     }
 
-    console.log(`Confirming [${type}] Parameters:`, ids);
-    console.log(`Confirmed By: ${employeeId}, Confirmed Date: ${data.confirmedDate.toISOString()}`);
+    // Only records still pending: a second click (or another supervisor) must not re-stamp them.
+    const where = { id: { in: ids }, status: "Pending" };
+    const select = { timesheet: { select: { routingProcessId: true } } } as const;
 
+    let params: { timesheet: { routingProcessId: string } }[] = [];
+    let count = 0;
     if (type === "Welding") {
-      const params = await prisma.processParameterWelding.findMany({
-         where: { id: { in: ids } },
-         include: { timesheet: true }
-      });
-      await prisma.processParameterWelding.updateMany({
-        where: { id: { in: ids } },
-        data,
-      });
-      for (const p of params) {
-        await checkAndCompleteRoutingProcess(p.timesheet.routingProcessId);
-      }
+      params = await prisma.processParameterWelding.findMany({ where, select });
+      count = (await prisma.processParameterWelding.updateMany({ where, data })).count;
     } else if (type === "SprayPainting") {
-      const params = await prisma.processParameterSprayPainting.findMany({
-         where: { id: { in: ids } },
-         include: { timesheet: true }
-      });
-      await prisma.processParameterSprayPainting.updateMany({
-        where: { id: { in: ids } },
-        data,
-      });
-      for (const p of params) {
-        await checkAndCompleteRoutingProcess(p.timesheet.routingProcessId);
-      }
-    } else if (type === "Machining") {
-      const params = await prisma.processParameterMachining.findMany({
-         where: { id: { in: ids } },
-         include: { timesheet: true }
-      });
-      await prisma.processParameterMachining.updateMany({
-        where: { id: { in: ids } },
-        data,
-      });
-      for (const p of params) {
-        await checkAndCompleteRoutingProcess(p.timesheet.routingProcessId);
-      }
+      params = await prisma.processParameterSprayPainting.findMany({ where, select });
+      count = (await prisma.processParameterSprayPainting.updateMany({ where, data })).count;
+    } else {
+      params = await prisma.processParameterMachining.findMany({ where, select });
+      count = (await prisma.processParameterMachining.updateMany({ where, data })).count;
+    }
+
+    for (const rpId of new Set(params.map((p) => p.timesheet.routingProcessId))) {
+      await checkAndCompleteRoutingProcess(rpId);
     }
 
     revalidatePath("/dashboard/production/process-parameter-confirmation");
-    return { success: true };
-  } catch (err: any) {
+    return { success: true, count };
+  } catch (err) {
     console.error("confirmParameters error:", err);
-    return { success: false, error: err.message || "Failed to confirm parameters" };
+    return { success: false, error: err instanceof Error ? err.message : "Failed to confirm parameters" };
   }
 }

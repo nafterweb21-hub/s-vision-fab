@@ -1,4 +1,5 @@
 import { prisma } from '@/lib/prisma';
+import { PoReceiveStatus } from '@/lib/po-receive-status';
 import {
   DEFAULT_PERIOD,
   KRAS,
@@ -28,6 +29,11 @@ const DAYS_PER_MONTH = 30.437;
 
 /** Statuses that mean "this document was never real". Excluded everywhere. */
 const VOIDED = ['Draft', 'Void', 'Cancelled', 'Old Version'];
+
+/** Invoice-table documents: customer invoices and the notes that adjust them. */
+const SALES_DOC_TYPES = ['Customer Invoice', 'Credit Note', 'Debit Note'] as const;
+/** Documents the customer pays us against (see src/lib/receipt-rules.ts). */
+const RECEIVABLE_TYPES = ['Customer Invoice', 'Debit Note'] as const;
 
 /** A work order still owing output. There is no `Closed` state — completion is terminal. */
 const WO_OPEN = { notIn: ['Completed', 'Closed', 'Cancelled', 'Void', 'Draft'] };
@@ -135,7 +141,7 @@ async function measureAll(from: Date, to: Date): Promise<Record<string, Measure>
   const [
     salesOrders,
     quotations,
-    invoices,
+    salesDocs,
     deliveryItems,
     overdueWoCount,
     openWoCount,
@@ -162,9 +168,10 @@ async function measureAll(from: Date, to: Date): Promise<Record<string, Measure>
       where: { date: window, status: { notIn: VOIDED } },
       select: { salesOrderId: true },
     }),
+    // Customer invoices plus the credit / debit notes raised against them.
     prisma.invoice.findMany({
-      where: { invoiceDate: window, invoiceType: 'Customer Invoice', status: { notIn: VOIDED } },
-      select: { amountAfterTax: true, amountPaid: true, exchangeRate: true },
+      where: { invoiceDate: window, invoiceType: { in: [...SALES_DOC_TYPES] }, status: { notIn: VOIDED } },
+      select: { invoiceType: true, amountAfterTax: true, amountPaid: true, creditApplied: true, exchangeRate: true },
     }),
 
     // Delivery
@@ -230,12 +237,13 @@ async function measureAll(from: Date, to: Date): Promise<Record<string, Measure>
     }),
 
     // Finance
+    // Receivables: what customers owe. A credit note's balance is owed *to* the customer.
     prisma.invoice.findMany({
-      where: { dueDate: { lt: now }, status: { notIn: VOIDED }, balanceDue: { gt: 0 } },
+      where: { invoiceType: { in: [...RECEIVABLE_TYPES] }, dueDate: { lt: now }, status: { notIn: VOIDED }, balanceDue: { gt: 0 } },
       select: { balanceDue: true, exchangeRate: true },
     }),
     prisma.invoice.count({
-      where: { status: { notIn: VOIDED }, balanceDue: { gt: 0 } },
+      where: { invoiceType: { in: [...RECEIVABLE_TYPES] }, status: { notIn: VOIDED }, balanceDue: { gt: 0 } },
     }),
     prisma.receipt.findMany({
       where: { receiptDate: window, status: { notIn: VOIDED } },
@@ -243,10 +251,17 @@ async function measureAll(from: Date, to: Date): Promise<Record<string, Measure>
     }),
   ]);
 
+  const invoices = salesDocs.filter((d) => d.invoiceType === 'Customer Invoice');
+  const receivableDocs = salesDocs.filter((d) => (RECEIVABLE_TYPES as readonly string[]).includes(d.invoiceType));
+
   // ── Sales ──────────────────────────────────────────────────────────────────
   const orderIntake = salesOrders.reduce((sum, so) => sum + base(so.amountAfterTax, so.exchangeRate), 0);
   const wonQuotations = quotations.filter((q) => q.salesOrderId !== null).length;
-  const revenueInvoiced = invoices.reduce((sum, inv) => sum + base(inv.amountAfterTax, inv.exchangeRate), 0);
+  // Net of notes: debit notes add to what was invoiced, credit notes take it back.
+  const revenueInvoiced = salesDocs.reduce(
+    (sum, d) => sum + (d.invoiceType === 'Credit Note' ? -1 : 1) * base(d.amountAfterTax, d.exchangeRate),
+    0,
+  );
 
   // ── Delivery ───────────────────────────────────────────────────────────────
   const onTimeLines = deliveryItems.filter(
@@ -272,9 +287,10 @@ async function measureAll(from: Date, to: Date): Promise<Record<string, Measure>
     0,
   );
 
-  // `totalMinutes` is wall-clock from scan-in to scan-out, so idle time is inside it.
-  const bookedMinutes = timesheets.reduce((sum, ts) => sum + num(ts.totalMinutes), 0);
+  // `totalMinutes` is worked time (paused time already excluded); booked = worked + idle.
+  const workedMinutes = timesheets.reduce((sum, ts) => sum + num(ts.totalMinutes), 0);
   const idleMinutes = timesheets.reduce((sum, ts) => sum + num(ts.totalIdleMinutes), 0);
+  const bookedMinutes = workedMinutes + idleMinutes;
 
   // ── Quality ────────────────────────────────────────────────────────────────
   const acceptedQty = qcWorkOrders.reduce((sum, wo) => sum + num(wo.acceptedQty), 0);
@@ -296,11 +312,15 @@ async function measureAll(from: Date, to: Date): Promise<Record<string, Measure>
   const onTimeReceives = datedReceives.filter((gr) => gr.date <= gr.due).length;
 
   const approvalAges = pendingPos.map((po) => (now.getTime() - po.createdAt.getTime()) / MS_PER_DAY);
-  const fullyReceivedPos = periodPos.filter((po) => po.receiveStatus === 'FULLY_RECEIVED').length;
+  const fullyReceivedPos = periodPos.filter((po) => po.receiveStatus === PoReceiveStatus.Full).length;
 
   // ── Finance ────────────────────────────────────────────────────────────────
-  const invoicedValue = invoices.reduce((sum, inv) => sum + base(inv.amountAfterTax, inv.exchangeRate), 0);
-  const collectedValue = invoices.reduce((sum, inv) => sum + base(inv.amountPaid, inv.exchangeRate), 0);
+  // Collectable = billed (invoices + debit notes) less what credit notes took off.
+  const invoicedValue = receivableDocs.reduce(
+    (sum, d) => sum + base(num(d.amountAfterTax) - num(d.creditApplied), d.exchangeRate),
+    0,
+  );
+  const collectedValue = receivableDocs.reduce((sum, d) => sum + base(d.amountPaid, d.exchangeRate), 0);
   const overdueAr = overdueInvoices.reduce((sum, inv) => sum + base(inv.balanceDue, inv.exchangeRate), 0);
   const collectionDays = receipts.map(
     (r) => (r.receiptDate.getTime() - r.invoice.invoiceDate.getTime()) / MS_PER_DAY,
@@ -319,7 +339,7 @@ async function measureAll(from: Date, to: Date): Promise<Record<string, Measure>
     WO_COMPLETION: { value: ratio(completedDue, dueWorkOrders.length), sampleSize: dueWorkOrders.length },
     THROUGHPUT: { value: throughput, sampleSize: completedWorkOrders.length },
     LABOUR_EFFICIENCY: {
-      value: ratio(Math.max(0, bookedMinutes - idleMinutes), bookedMinutes),
+      value: ratio(workedMinutes, bookedMinutes),
       sampleSize: timesheets.length,
     },
 

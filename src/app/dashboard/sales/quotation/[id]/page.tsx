@@ -42,7 +42,7 @@ import {
 import { isQtEditable, normalizeQtStatus, qtStatusTone } from "../qt-status";
 
 type FormData = {
-  employees: { id: string; name: string; email: string; code: string }[];
+  employees: { id: string; name: string; email: string; code: string; designation: string | null }[];
   customers: {
     id: string;
     customerName: string;
@@ -68,6 +68,11 @@ type Item = {
   quantity: string;
   sortOrder: number;
 };
+
+const blankItem = (sortOrder: number): Item => ({ partId: "", uomId: "", unitPrice: "0.00", quantity: "1", sortOrder });
+
+// A line counts as filled once it has a Finished Good or a price; qty 1 and a UOM alone don't.
+const isBlankItem = (it: Item) => !it.id && !it.partId && !Number(it.unitPrice);
 
 function fmt(n: number): string {
   return n.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -102,6 +107,7 @@ export default function QuotationEditPage() {
 
   const [date, setDate] = useState<string>(new Date().toISOString().slice(0, 10));
   const [salespersonId, setSalespersonId] = useState("");
+  const [preparedById, setPreparedById] = useState("");
   const [customerId, setCustomerId] = useState("");
   const [contactPersonId, setContactPersonId] = useState("");
   const [customerPoRef, setCustomerPoRef] = useState("");
@@ -119,9 +125,7 @@ export default function QuotationEditPage() {
   const [termsAndConditions, setTermsAndConditions] = useState("");
   const [termsPresetId, setTermsPresetId] = useState("");
   const [remark, setRemark] = useState("");
-  const [items, setItems] = useState<Item[]>([
-    { partId: "", uomId: "", unitPrice: "0.00", quantity: "1", sortOrder: 0 },
-  ]);
+  const [items, setItems] = useState<Item[]>([blankItem(0)]);
 
   useEffect(() => {
     (async () => {
@@ -136,6 +140,7 @@ export default function QuotationEditPage() {
           setReadOnly(!isQtEditable(q.status));
           setDate(new Date(q.date).toISOString().slice(0, 10));
           setSalespersonId(q.salespersonId);
+          setPreparedById(q.preparedById || "");
           setCustomerId(q.customerId || "");
           setContactPersonId(q.contactPersonId || "");
           setCustomerPoRef(q.customerPoRef || "");
@@ -251,13 +256,16 @@ export default function QuotationEditPage() {
   }, [items, lumpSumDisc, taxTypeId, data, currencyId, isRoundOff, customer]);
 
   function updateItem(idx: number, patch: Partial<Item>) {
-    setItems((cur) => cur.map((it, i) => (i === idx ? { ...it, ...patch } : it)));
+    setItems((cur) => {
+      const next = cur.map((it, i) => (i === idx ? { ...it, ...patch } : it));
+      // Filling the last line opens a fresh blank line below it, so the user
+      // never has to click "Add Item" between entries.
+      if (idx === next.length - 1 && !isBlankItem(next[idx])) next.push(blankItem(next.length));
+      return next;
+    });
   }
   function addItem() {
-    setItems((cur) => [
-      ...cur,
-      { partId: "", uomId: "", unitPrice: "0.00", quantity: "1", sortOrder: cur.length },
-    ]);
+    setItems((cur) => [...cur, blankItem(cur.length)]);
   }
   function removeItem(idx: number) {
     setItems((cur) => cur.filter((_, i) => i !== idx));
@@ -266,6 +274,7 @@ export default function QuotationEditPage() {
   async function onSave() {
     setError("");
     if (!salespersonId) return setError("Salesperson is required");
+    if (!preparedById) return setError("Prepared By is required");
     if (!customerId) {
       return setError("Customer is required");
     }
@@ -282,6 +291,7 @@ export default function QuotationEditPage() {
       const payload = {
         date,
         salespersonId,
+        preparedById,
         customerId,
         contactPersonId: contactPersonId || null,
         customerPoRef,
@@ -340,7 +350,8 @@ export default function QuotationEditPage() {
   const contact = customer?.contactPersons.find((p) => p.id === contactPersonId);
   const salespersonName = data?.employees.find((e) => e.id === salespersonId)?.name || "";
   const expiry = validUntil(date, Number(quoteValidityDays));
-  const totalQty = items.reduce((sum, it) => sum + (Number(it.quantity) || 0), 0);
+  const filledItems = items.filter((it) => !isBlankItem(it));
+  const totalQty = filledItems.reduce((sum, it) => sum + (Number(it.quantity) || 0), 0);
   const pricedLines = items.filter((it) => it.partId).length;
   const discount = Number(lumpSumDisc || 0);
   const rounding = +(totals.total - (totals.afterDisc + totals.taxAmount)).toFixed(2);
@@ -451,7 +462,23 @@ export default function QuotationEditPage() {
                   <option value="">— Select —</option>
                   {data?.employees.map((e) => (
                     <option key={e.id} value={e.id}>
-                      {e.name}
+                      {e.designation ? `${e.name} — ${e.designation}` : e.name}
+                    </option>
+                  ))}
+                </SearchableSelect>
+              </Field>
+              <Field label="Prepared By" required>
+                <SearchableSelect
+                  compact
+                  value={preparedById}
+                  disabled={readOnly}
+                  onChange={(e) => setPreparedById(e.target.value)}
+                  className={selectTriggerClass}
+                >
+                  <option value="">— Select —</option>
+                  {data?.employees.map((e) => (
+                    <option key={e.id} value={e.id}>
+                      {e.designation ? `${e.name} — ${e.designation}` : e.name}
                     </option>
                   ))}
                 </SearchableSelect>
@@ -545,9 +572,9 @@ export default function QuotationEditPage() {
             title={
               <span className="inline-flex items-center gap-1.5">
                 Quote items
-                {items.length > 0 && (
+                {filledItems.length > 0 && (
                   <span className="rounded-full bg-amber-50 px-1.5 text-[11px] font-semibold tabular-nums text-amber-700 ring-1 ring-inset ring-amber-600/15">
-                    {items.length}
+                    {filledItems.length}
                   </span>
                 )}
               </span>
@@ -683,7 +710,7 @@ export default function QuotationEditPage() {
                         <td colSpan={4} className="py-2 pl-4 pr-2 text-[11px] font-medium uppercase tracking-wide text-slate-500">
                           Sub Total
                           <span className="ml-1.5 normal-case tracking-normal text-slate-400">
-                            · {pricedLines} of {items.length} line{items.length === 1 ? "" : "s"} priced
+                            · {pricedLines} of {filledItems.length} line{filledItems.length === 1 ? "" : "s"} priced
                           </span>
                         </td>
                         <td className="px-2 py-2 text-right font-medium tabular-nums text-slate-700">{totalQty}</td>
@@ -926,7 +953,7 @@ export default function QuotationEditPage() {
               <div className="flex items-center justify-between">
                 <dt className="text-slate-400">Items</dt>
                 <dd className="tabular-nums text-slate-200">
-                  {items.length}
+                  {filledItems.length}
                   <span className="ml-1.5 text-[11px] text-slate-500">· {totalQty} qty</span>
                 </dd>
               </div>

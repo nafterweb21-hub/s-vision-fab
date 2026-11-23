@@ -160,6 +160,7 @@ export const APP_MODULES: AppModuleDef[] = [
     group: 'Purchasing',
     pathPrefixes: ['/dashboard/purchasing/goods-receive'],
     apiPrefixes: ['/api/purchasing/goods-receive'],
+    exportPrefixes: ['/print/goods-receive'],
   },
   {
     code: 'GOODS_RETURN',
@@ -167,6 +168,7 @@ export const APP_MODULES: AppModuleDef[] = [
     group: 'Purchasing',
     pathPrefixes: ['/dashboard/purchasing/goods-return'],
     apiPrefixes: ['/api/purchasing/goods-return'],
+    exportPrefixes: ['/print/goods-return'],
   },
   {
     code: 'PURCHASING_REPORT',
@@ -354,6 +356,22 @@ export const APP_MODULES: AppModuleDef[] = [
     group: 'Inventory',
     pathPrefixes: ['/dashboard/inventory/consumption'],
     apiPrefixes: ['/api/inventory/consumption'],
+  },
+  {
+    code: 'JOB_WORK_INWARD',
+    name: 'Job Work Inward',
+    group: 'Inventory',
+    pathPrefixes: ['/dashboard/inventory/job-work-inward'],
+    apiPrefixes: ['/api/inventory/job-work-inward'],
+    exportPrefixes: ['/print/job-work-inward'],
+  },
+  {
+    code: 'JOB_WORK_RETURN',
+    name: 'Job Work Return',
+    group: 'Inventory',
+    pathPrefixes: ['/dashboard/inventory/job-work-return'],
+    apiPrefixes: ['/api/inventory/job-work-return'],
+    exportPrefixes: ['/print/job-work-return'],
   },
 
   // ── Finance ──────────────────────────────────────────────────────────────
@@ -562,6 +580,27 @@ export const APP_MODULES: AppModuleDef[] = [
     group: 'Master Profile',
     pathPrefixes: ['/dashboard/master-profile/terms-condition'],
   },
+
+  // ── Settings ─────────────────────────────────────────────────────────────
+  // Printout settings are owned per team; see `src/lib/print-settings.ts`.
+  {
+    code: 'OPERATIONS_SETTINGS',
+    name: 'Operations Settings',
+    group: 'Settings',
+    pathPrefixes: ['/dashboard/settings/operations'],
+  },
+  {
+    code: 'PURCHASE_SETTINGS',
+    name: 'Purchase Settings',
+    group: 'Settings',
+    pathPrefixes: ['/dashboard/settings/purchase'],
+  },
+  {
+    code: 'FINANCE_SETTINGS',
+    name: 'Finance Settings',
+    group: 'Settings',
+    pathPrefixes: ['/dashboard/settings/finance'],
+  },
 ];
 
 /** Stable ordering for the role-permission grid. */
@@ -576,6 +615,7 @@ export const MODULE_GROUP_ORDER: string[] = [
   'Inventory',
   'Finance',
   'Master Profile',
+  'Settings',
 ];
 
 /**

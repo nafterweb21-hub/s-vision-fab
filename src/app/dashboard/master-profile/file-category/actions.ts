@@ -2,123 +2,84 @@
 
 import { revalidatePath } from "next/cache";
 import {
-  getFileCategories,
   createFileCategory,
-  updateFileCategory,
-  deleteFileCategory,
+  deleteFileProfile,
+  getFileCategories,
+  getFileProfiles,
+  saveFileProfile,
+  setFileCategoryStatus,
+  updateFileCategoryRemark,
 } from "@/lib/file-categories";
 
+const BASE = "/dashboard/master-profile/file-category";
+const msg = (e: unknown, fallback: string) => (e instanceof Error ? e.message : fallback);
+
+/** Used by the Work Order files panel; returns every category with its status. */
 export async function getFileCategoriesList() {
   try {
-    const data = await getFileCategories();
-    return { success: true, data };
-  } catch (error: any) {
+    return { success: true, data: await getFileCategories() };
+  } catch (error) {
     console.error("Error fetching file categories:", error);
     return { success: false, error: "Failed to fetch file categories." };
   }
 }
 
-export async function getFileCategoryDetail(id: string) {
-  try {
-    const data = await getFileCategories();
-    const item = data.find((d: any) => d.id === id);
-    if (!item) return { success: false, error: "File Category not found." };
-    return { success: true, data: item };
-  } catch (error: any) {
-    console.error("Error fetching file category detail:", error);
-    return { success: false, error: "Failed to fetch file category details." };
-  }
-}
-
 export async function createFileCategoryProfile(data: { name: string; remark?: string }) {
   try {
-    const newItem = await createFileCategory(data);
-    revalidatePath("/dashboard/master-profile/file-category");
-    return { success: true, data: newItem };
-  } catch (error: any) {
-    console.error("Error creating file category:", error);
-    return { success: false, error: error.message || "Failed to create file category." };
+    const created = await createFileCategory(data);
+    revalidatePath(BASE);
+    return { success: true, data: created };
+  } catch (error) {
+    return { success: false, error: msg(error, "Failed to create file category.") };
   }
 }
 
-export async function updateFileCategoryProfile(id: string, data: { remark?: string; status?: string }) {
+export async function updateFileCategoryProfile(id: string, data: { remark?: string }) {
   try {
-    const updated = await updateFileCategory(id, data);
-    revalidatePath("/dashboard/master-profile/file-category");
+    const updated = await updateFileCategoryRemark(id, data.remark);
+    revalidatePath(BASE);
     return { success: true, data: updated };
-  } catch (error: any) {
-    console.error("Error updating file category:", error);
-    return { success: false, error: error.message || "Failed to update file category." };
+  } catch (error) {
+    return { success: false, error: msg(error, "Failed to update file category.") };
   }
 }
 
-export async function toggleFileCategoryStatus(id: string) {
+/** Active / Inactive / Void. There is no delete: files cascade on category delete. */
+export async function setFileCategoryStatusAction(id: string, status: string) {
   try {
-    const items = await getFileCategories();
-    const item = items.find((i: any) => i.id === id);
-    if (!item) return { success: false, error: "File Category not found." };
-
-    const newStatus = item.status === "Active" ? "Inactive" : "Active";
-    const updated = await updateFileCategory(id, {
-      status: newStatus,
-    });
-    revalidatePath("/dashboard/master-profile/file-category");
-    return { success: true, data: updated };
-  } catch (error: any) {
-    console.error("Error toggling file category status:", error);
-    return { success: false, error: error.message || "Failed to update status." };
-  }
-}
-
-export async function deleteFileCategoryProfile(id: string) {
-  try {
-    await deleteFileCategory(id);
-    revalidatePath("/dashboard/master-profile/file-category");
+    await setFileCategoryStatus(id, status);
+    revalidatePath(BASE);
     return { success: true };
-  } catch (error: any) {
-    console.error("Error deleting file category:", error);
-    return { success: false, error: error.message || "Failed to delete file category." };
+  } catch (error) {
+    return { success: false, error: msg(error, "Failed to change status.") };
   }
 }
-
-// -- File Profile Actions --
-
-import { getFileProfiles, saveFileProfile, deleteFileProfile } from "@/lib/file-categories";
 
 export async function getFileProfilesList(categoryId: string) {
   try {
-    const data = await getFileProfiles(categoryId);
-    return { success: true, data };
-  } catch (error: any) {
+    return { success: true, data: await getFileProfiles(categoryId) };
+  } catch (error) {
     console.error("Error fetching file profiles:", error);
     return { success: false, error: "Failed to fetch file profiles." };
   }
 }
 
-export async function createFileProfile(data: {
-  fileCategoryId: string;
-  fileName: string;
-  fileType: string;
-  fileSize: number;
-  fileUrl: string;
-}) {
+export async function createFileProfile(data: { fileCategoryId: string; fileName: string; fileType: string; fileSize: number; fileUrl: string }) {
   try {
-    const newItem = await saveFileProfile(data);
-    revalidatePath(`/dashboard/master-profile/file-category/${data.fileCategoryId}/files`);
-    return { success: true, data: newItem };
-  } catch (error: any) {
-    console.error("Error saving file profile:", error);
-    return { success: false, error: error.message || "Failed to save file profile." };
+    const created = await saveFileProfile(data);
+    revalidatePath(`${BASE}/${data.fileCategoryId}/files`);
+    return { success: true, data: created };
+  } catch (error) {
+    return { success: false, error: msg(error, "Failed to save file.") };
   }
 }
 
 export async function deleteFileProfileAction(id: string, categoryId: string) {
   try {
     await deleteFileProfile(id);
-    revalidatePath(`/dashboard/master-profile/file-category/${categoryId}/files`);
+    revalidatePath(`${BASE}/${categoryId}/files`);
     return { success: true };
-  } catch (error: any) {
-    console.error("Error deleting file profile:", error);
-    return { success: false, error: error.message || "Failed to delete file profile." };
+  } catch (error) {
+    return { success: false, error: msg(error, "Failed to remove file.") };
   }
 }

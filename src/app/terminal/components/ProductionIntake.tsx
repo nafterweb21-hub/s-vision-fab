@@ -6,7 +6,7 @@ import CameraScanner from "./CameraScanner";
 import { lookupWorkOrder, scanIn, scanOutQuick } from "../actions";
 import { computeGating, isStageQcCleared, type GateRow } from "@/lib/routing-gating";
 type Support = {
-  employees: { id: string; name: string; code: string; roleProfileId?: string | null }[];
+  employees: { id: string; name: string; code: string; designation?: string | null }[];
   activeWorkOrders?: { workOrderNo: string }[];
 };
 
@@ -53,7 +53,7 @@ export default function ProductionIntake({ isOpen, onClose, support, onSuccess, 
   const selectedEmployee = useMemo(() => {
     return support.employees.find(e => e.id === inForm.employeeId) || null;
   }, [support.employees, inForm.employeeId]);
-  const operatorRoleId = selectedEmployee?.roleProfileId ?? null;
+  const operatorDesignation = selectedEmployee?.designation ?? null;
 
   // Who is currently scanned in on each routing row of this work order.
   const pickedBy = useMemo(() => {
@@ -67,8 +67,8 @@ export default function ProductionIntake({ isOpen, onClose, support, onSuccess, 
     return m;
   }, [allInProcesses]);
 
-  // Sequence + role gate over the whole work order: only the current step that the operator's
-  // role may run is "visible", minus steps another operator has already picked (same rules as
+  // Sequence + designation gate over the whole work order: only the current step that the operator's
+  // designation may run is "visible", minus steps another operator has already picked (same rules as
   // the Available list and scanIn). Assignment does not restrict visibility.
   const visibleRowIds = useMemo(() => {
     const rows: GateRow[] = [];
@@ -80,21 +80,21 @@ export default function ProductionIntake({ isOpen, onClose, support, onSuccess, 
           sequence: rp.sequence,
           status: rp.status,
           mainProcessId: rp.mainProcessId,
-          // Roles live on the sub-process (ProcessProfile), not the Main Process.
-          allowedRoleIds: (rp.routingProcess?.allowedRoles ?? []).map((x: any) => x.id),
+          // Allowed designations live on the sub-process (ProcessProfile), not the Main Process.
+          allowedDesignations: (rp.routingProcess?.allowedDesignations ?? []).map((x: any) => x.designation),
           qcCleared: isStageQcCleared(!!wo?.stageQc, rp.status, rp.productionTimesheets ?? []),
         });
       }
     }
     return new Set(
-      computeGating(rows, operatorRoleId)
+      computeGating(rows, operatorDesignation)
         .filter((g) => g.visible)
         // Picked by someone else (they are scanned in on it): hidden from everyone else.
         // The operator's own open step stays, so they can scan out from here.
         .filter((g) => !(pickedBy.get(g.id) ?? []).some((empId) => empId !== inForm.employeeId))
         .map((g) => g.id),
     );
-  }, [allInProcesses, operatorRoleId, wo?.stageQc, pickedBy, inForm.employeeId]);
+  }, [allInProcesses, operatorDesignation, wo?.stageQc, pickedBy, inForm.employeeId]);
 
   // Stage QC: the completed step that is holding the line until QC approves it (if any).
   const qcWaitingStage = useMemo(() => {
@@ -205,7 +205,7 @@ export default function ProductionIntake({ isOpen, onClose, support, onSuccess, 
       }
       setWo(res.wo);
       // The gating effect auto-selects singletons and drops invalid choices once
-      // the work order (and the operator's role) resolve.
+      // the work order (and the operator's designation) resolve.
       setInForm(prev => ({
         ...prev,
         inProcessId: "",
@@ -512,7 +512,7 @@ export default function ProductionIntake({ isOpen, onClose, support, onSuccess, 
             <div className="mb-6 text-sm text-amber-700 bg-amber-50 border border-amber-200 p-4 rounded-xl font-medium">
               {qcWaitingStage
                 ? `Waiting for QC: ${qcWaitingStage} must be approved by QC before the next stage can start.`
-                : "No process is available to start right now. Earlier routing processes must be completed first, or the current step is already picked by another operator, or not permitted for your role."}
+                : "No process is available to start right now. Earlier routing processes must be completed first, or the current step is already picked by another operator, or not permitted for your designation."}
             </div>
           )}
 

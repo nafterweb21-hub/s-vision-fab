@@ -17,6 +17,7 @@ export async function getMainProcessesAction() {
 export async function createMainProcessAction(data: {
   process: string;
   remark: string | null;
+  outsource?: boolean;
 }) {
   try {
     if (!data.process || !data.process.trim()) {
@@ -35,6 +36,7 @@ export async function createMainProcessAction(data: {
       data: {
         process: data.process.trim(),
         remark: data.remark,
+        outsource: !!data.outsource,
       },
     });
 
@@ -48,15 +50,26 @@ export async function createMainProcessAction(data: {
 export async function updateMainProcessAction(
   id: string,
   data: {
+    process?: string;
     remark: string | null;
+    outsource?: boolean;
   }
 ) {
   try {
-    // Process name cannot be changed — only remark and the allowed-role set.
+    let process: string | undefined;
+    if (data.process !== undefined) {
+      process = data.process.trim();
+      if (!process) return { success: false, error: "Process is mandatory" };
+      const clash = await prisma.mainProcess.findFirst({ where: { process, NOT: { id } } });
+      if (clash) return { success: false, error: "Main process already exists" };
+    }
+    // Other records reference the main process by id, so a rename carries through everywhere.
     const updated = await prisma.mainProcess.update({
       where: { id },
       data: {
+        ...(process !== undefined ? { process } : {}),
         remark: data.remark,
+        ...(data.outsource !== undefined ? { outsource: data.outsource } : {}),
       },
     });
 

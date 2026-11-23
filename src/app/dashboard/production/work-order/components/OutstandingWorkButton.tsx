@@ -1,4 +1,5 @@
 "use client";
+import { workOrderHref } from "@/lib/work-order-url";
 
 import { useState, useTransition } from "react";
 import { createPortal } from "react-dom";
@@ -47,7 +48,7 @@ export default function OutstandingWorkButton() {
         return;
       }
       setOpen(false);
-      router.push(`/dashboard/production/work-order/${res.workOrderNo}`);
+      router.push(workOrderHref(res.workOrderNo ?? ""));
     });
   }
 

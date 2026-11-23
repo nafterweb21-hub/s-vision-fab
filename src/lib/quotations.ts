@@ -58,6 +58,7 @@ export function computeTotals(opts: {
 export type QuotationInput = {
   date: string | Date;
   salespersonId: string;
+  preparedById?: string | null;
   customerId?: string; // fallback
   contactPersonId?: string | null;
   customerPoRef?: string | null;
@@ -83,6 +84,7 @@ const cleanStr = (v: any) => (v == null || v === "" ? null : String(v));
 
 export async function createQuotation(input: QuotationInput) {
   if (!input.salespersonId) throw new Error("Salesperson is required");
+  if (!input.preparedById) throw new Error("Prepared By is required");
   if (!input.customerId) throw new Error("Customer is required");
   if (!input.currencyId) throw new Error("Currency is required");
   if (!input.title?.trim()) throw new Error("Title is required");
@@ -123,6 +125,7 @@ export async function createQuotation(input: QuotationInput) {
       status: "Draft",
       date: new Date(input.date),
       salespersonId: input.salespersonId,
+      preparedById: cleanId(input.preparedById),
       customerId: finalCustomerId,
       contactPersonId: finalContactPersonId,
       customerPoRef: cleanStr(input.customerPoRef),
@@ -196,6 +199,7 @@ export async function updateQuotation(id: string, input: QuotationInput) {
       data: {
         date: new Date(input.date),
         salespersonId: input.salespersonId,
+        preparedById: cleanId(input.preparedById),
         customerId: finalCustomerId,
         contactPersonId: finalContactPersonId,
         customerPoRef: cleanStr(input.customerPoRef),
@@ -286,6 +290,7 @@ export async function transitionQuotation(
             status: "Draft",
             date: new Date(),
             salespersonId: q.salespersonId,
+            preparedById: q.preparedById,
             customerId: q.customerId,
             contactPersonId: q.contactPersonId,
             customerPoRef: q.customerPoRef,
@@ -432,7 +437,7 @@ export async function transitionQuotation(
             amountAfterTax: q.totalAmount,
             balanceDue: q.totalAmount,
             remark: q.remark,
-            preparedById: q.salespersonId,
+            preparedById: q.preparedById ?? q.salespersonId,
             status: "Draft",
             items: {
               create: q.items.map((it, idx) => ({

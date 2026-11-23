@@ -1,10 +1,12 @@
+import { decodeRouteParam } from "@/lib/work-order-url";
 import { prisma } from "@/lib/prisma";
 import { notFound } from "next/navigation";
 import WorkOrderShell from "../../components/WorkOrderShell";
 import FilesPanel from "./FilesPanel";
 
 export default async function WorkOrderFilesPage({ params }: { params: Promise<{ id: string }> }) {
-  const { id } = await params;
+  const { id: rawId } = await params;
+  const id = decodeRouteParam(rawId);
 
   const wo = await prisma.workOrder.findUnique({
     where: { workOrderNo: id },

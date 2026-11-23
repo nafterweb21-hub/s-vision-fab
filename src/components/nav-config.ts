@@ -41,7 +41,9 @@ import {
   List,
   ListTree,
   Package,
+  PackageCheck,
   PackageMinus,
+  PackagePlus,
   PackageOpen,
   Receipt,
   RefreshCw,
@@ -123,7 +125,6 @@ export const NAV_SECTIONS: NavSection[] = [
       { href: '/dashboard/admin/users', label: 'Users', icon: Users, iconClass: 'text-blue-500' },
       { href: '/dashboard/admin/roles', label: 'Roles', icon: Key, iconClass: 'text-yellow-500' },
       { href: '/dashboard/admin/document-numbering', label: 'Document Numbering', icon: Hash, iconClass: 'text-slate-500' },
-      { href: '/dashboard/settings/general', label: 'General Settings', icon: Settings, iconClass: 'text-slate-500' },
     ],
   },
   {
@@ -136,6 +137,7 @@ export const NAV_SECTIONS: NavSection[] = [
       { href: '/dashboard/qc/coc', label: 'Certificate Of Conformity', icon: File, iconClass: 'text-slate-400', filled: true },
       { href: '/dashboard/production/process-parameter-confirmation', label: 'Process Parameter Confirmation', icon: SquareSplitHorizontal, iconClass: 'text-slate-600', filled: true },
       { href: '/dashboard/sales/quotation', label: 'Vision One Costing & Quotation', icon: Briefcase, iconClass: 'text-yellow-600', filled: true },
+      { href: '/dashboard/settings/operations', label: 'Operations Settings', icon: Settings, iconClass: 'text-slate-500' },
     ],
   },
   {
@@ -156,8 +158,11 @@ export const NAV_SECTIONS: NavSection[] = [
           { href: '/dashboard/inventory/consumables', label: 'Consumables', icon: Droplet, iconClass: 'text-cyan-600' },
           { href: '/dashboard/inventory/fixed-assets', label: 'Fixed Assets', icon: Armchair, iconClass: 'text-purple-600' },
           { href: '/dashboard/inventory/consumption', label: 'Material Consumption', icon: PackageMinus, iconClass: 'text-rose-600' },
+          { href: '/dashboard/inventory/job-work-inward', label: 'Job Work Inward', icon: PackagePlus, iconClass: 'text-emerald-600' },
+          { href: '/dashboard/inventory/job-work-return', label: 'Job Work Return', icon: PackageCheck, iconClass: 'text-sky-600' },
         ],
       },
+      { href: '/dashboard/settings/purchase', label: 'Purchase Settings', icon: Settings, iconClass: 'text-slate-500' },
     ],
   },
   {
@@ -179,6 +184,7 @@ export const NAV_SECTIONS: NavSection[] = [
       { href: '/dashboard/sales/receipt', label: 'Receipt / Payment Record', icon: Banknote, iconClass: 'text-emerald-500' },
       { href: '/dashboard/cost-monitoring', label: 'Cost Monitoring', icon: BarChart2, iconClass: 'text-blue-500', filled: true },
       { href: '/dashboard/qc/ncr', label: 'NCR', icon: AlertTriangle, iconClass: 'text-slate-500' },
+      { href: '/dashboard/settings/finance', label: 'Finance Settings', icon: Settings, iconClass: 'text-slate-500' },
     ],
   },
   {
@@ -224,7 +230,7 @@ export const NAV_SECTIONS: NavSection[] = [
     items: [
       { href: '/dashboard/master-profile/process-profile', label: 'Process Profile', icon: RefreshCw, iconClass: 'text-cyan-500' },
       { href: '/dashboard/master-profile/main-process', label: 'Main Process Profile', icon: ListTree, iconClass: 'text-indigo-500' },
-      { href: '/dashboard/master-profile/process-role-mapping', label: 'Process Role Mapping', icon: Users, iconClass: 'text-indigo-500' },
+      { href: '/dashboard/master-profile/process-role-mapping', label: 'Process Designation Mapping', icon: Users, iconClass: 'text-indigo-500' },
       { href: '/dashboard/master-profile/welding-type', label: 'Welding Type Profile', icon: Flame, iconClass: 'text-orange-500' },
       { href: '/dashboard/master-profile/joint', label: 'Joint Profile', icon: Link2, iconClass: 'text-purple-500' },
       { href: '/dashboard/profiles/machine', label: 'Machine Profile', icon: Cpu, iconClass: 'text-slate-600' },

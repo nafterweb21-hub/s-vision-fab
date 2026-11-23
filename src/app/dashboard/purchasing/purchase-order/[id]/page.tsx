@@ -46,17 +46,25 @@ import {
 } from "@/components/form-ui";
 import { poApprovalStage, poReceiveLabel, poReceiveTone, poStatusTone } from "../po-status";
 import { ApprovalStep, ReceiveTrack } from "@/components/purchasing/PoStatusPanels";
+
+/** Material Profile images: `/api/uploads/...` or a data: URI; very old rows stored `/uploads/...`. */
+function materialImageSrc(url: string | null | undefined): string | null {
+  if (!url) return null;
+  return url.startsWith("/uploads") ? `/api${url}` : url;
+}
 type FormData = {
   companies: { id: string; companyName: string; allowPoForWo: boolean }[];
   customers: PoCustomer[];
   employees: { id: string; name: string; email: string; code: string }[];
+  purchasers?: { id: string; name: string; email: string; code: string }[];
   workOrders: { workOrderNo: string; jobDescription: string | null; customerId: string | null }[];
   suppliers: { id: string; supplierName: string; contactPersons: any[] }[];
   currencies: { id: string; code: string; name: string; exchangeRate: string | number }[];
   taxes: { id: string; taxType: string; taxRate: string | number }[];
   uoms: { id: string; uomName: string }[];
-  materials: { id: string; partNo: string | null; description: string; shape: string; size: string | null }[];
+  materials: { id: string; partNo: string | null; description: string; shape: string; size: string | null; imageUrl: string | null }[];
   purchaseRequisitions: { id: string; prNo: string; workOrderNo: string | null; items: any[] }[];
+  paymentTerms?: { id: string; name: string; days: number }[];
 };
 
 type Item = {
@@ -84,6 +92,45 @@ type Item = {
   taxRate: string;
   taxAmount: string;
 };
+
+const blankItem = (): Item => ({
+  fromMaterialProfile: true,
+  materialProfileId: "",
+  material: "",
+  description: "",
+  supplierMaterialNo: "",
+  shape: "",
+  size: "",
+  poUomId: "",
+  quantity: "1.00",
+  unitPrice: "0.00",
+  amount: "0.00",
+  conversion: "1.00",
+  internalUomId: "",
+  internalQuantity: "1.00",
+  deliveryDate: new Date().toISOString().slice(0, 10),
+  remark: "",
+  hsnCode: "",
+  hsnDescription: "",
+  taxTypeId: "",
+  taxRate: "0.00",
+  taxAmount: "0.00",
+});
+
+// A line counts as filled once it has a material/description or a price. Defaults (qty 1,
+// today's date, conversion) and picking only a UOM/tax don't make a line "used".
+const isBlankItem = (it: Item) =>
+  !it.id &&
+  !it.purchaseRequisitionItemId &&
+  !it.materialProfileId &&
+  !it.material.trim() &&
+  !it.description.trim() &&
+  !it.supplierMaterialNo.trim() &&
+  !it.shape.trim() &&
+  !it.size.trim() &&
+  !it.remark.trim() &&
+  !it.hsnCode.trim() &&
+  !Number(it.unitPrice);
 
 type Meta = {
   poNo?: string;
@@ -119,9 +166,9 @@ export default function PurchaseOrderEditPage() {
   const [contactPersonId, setContactPersonId] = useState("");
   const [supplierEmail, setSupplierEmail] = useState("");
   const [supplierTel, setSupplierTel] = useState("");
-  const [supplierFax, setSupplierFax] = useState("");
   const [supplierMobile, setSupplierMobile] = useState("");
   const [purchaserId, setPurchaserId] = useState("");
+  const [paymentTerm, setPaymentTerm] = useState("");
   const [currencyId, setCurrencyId] = useState("");
   const [exchangeRate, setExchangeRate] = useState("1.00");
   const [amountBeforeTax, setAmountBeforeTax] = useState("0.00");
@@ -171,9 +218,9 @@ export default function PurchaseOrderEditPage() {
           setContactPersonId(po.contactPersonId || "");
           setSupplierEmail(po.email || "");
           setSupplierTel(po.telNo || "");
-          setSupplierFax(po.faxNo || "");
           setSupplierMobile(po.mobileNo || "");
           setPurchaserId(po.purchaserId);
+          setPaymentTerm(po.paymentTerm || "");
           setCurrencyId(po.currencyId);
           setExchangeRate(Number(po.exchangeRate || 1).toFixed(4));
           setAmountBeforeTax(Number(po.amountBeforeTax || 0).toFixed(2));
@@ -215,7 +262,7 @@ export default function PurchaseOrderEditPage() {
         } else {
           // Defaults
           if (fd.companies?.length > 0) setCompanyId(fd.companies[0].id);
-          if (fd.employees?.length > 0) setPurchaserId(fd.employees[0].id);
+          if (fd.currentEmployeeId) setPurchaserId(fd.currentEmployeeId);
           const defCurr = fd.currencies?.find((c: any) => c.isDefault);
           if (defCurr) {
             setCurrencyId(defCurr.id);
@@ -283,13 +330,13 @@ export default function PurchaseOrderEditPage() {
         setContactPersonId(def.id);
         setSupplierEmail(def.email || "");
         setSupplierTel(def.telNo || "");
-        setSupplierFax(def.faxNo || "");
+        setSupplierGst(def.faxNo || "");
         setSupplierMobile(def.mobileNo || "");
       } else {
         setContactPersonId("");
         setSupplierEmail("");
         setSupplierTel("");
-        setSupplierFax("");
+        setSupplierGst("");
         setSupplierMobile("");
       }
     }
@@ -301,7 +348,7 @@ export default function PurchaseOrderEditPage() {
     if (c) {
       setSupplierEmail(c.email || "");
       setSupplierTel(c.telNo || "");
-      setSupplierFax(c.faxNo || "");
+      setSupplierGst(c.faxNo || "");
       setSupplierMobile(c.mobileNo || "");
     }
   };
@@ -349,8 +396,8 @@ export default function PurchaseOrderEditPage() {
   };
 
   function updateItem(idx: number, patch: Partial<Item>) {
-    setItems((cur) =>
-      cur.map((it, i) => {
+    setItems((cur) => {
+      const next = cur.map((it, i) => {
         if (i !== idx) return it;
 
         const updated = { ...it, ...patch };
@@ -367,7 +414,8 @@ export default function PurchaseOrderEditPage() {
           const profile = data?.materials?.find((m) => m.id === patch.materialProfileId);
           if (profile) {
             updated.material = profile.partNo || "";
-            updated.description = profile.description;
+            // Description is left for the user (optional note); the material name already
+            // comes from the profile, so copying it here only duplicated it.
             updated.shape = profile.shape;
             updated.size = profile.size || "";
           }
@@ -395,15 +443,14 @@ export default function PurchaseOrderEditPage() {
         const tRate = Number(updated.taxRate) || 0;
         updated.taxAmount = (amt * (tRate / 100)).toFixed(2);
 
-        if (patch.quantity !== undefined || patch.conversion !== undefined) {
-          const q = Number(updated.quantity) || 0;
-          const c = Number(updated.conversion) || 1;
-          updated.internalQuantity = (q * c).toFixed(2);
-        }
-
+        // Int Qty is entered independently — it is not derived from Qty or Conversion.
         return updated;
-      }),
-    );
+      });
+      // Filling the last line opens a fresh blank line below it, so the user
+      // never has to click "Add Item" between entries.
+      if (idx === next.length - 1 && !isBlankItem(next[idx])) next.push(blankItem());
+      return next;
+    });
   }
 
   useEffect(() => {
@@ -431,32 +478,7 @@ export default function PurchaseOrderEditPage() {
   }, [items, roundOff, currencyId, data]);
 
   function addItem() {
-    setItems((cur) => [
-      ...cur,
-      {
-        fromMaterialProfile: true,
-        materialProfileId: "",
-        material: "",
-        description: "",
-        supplierMaterialNo: "",
-        shape: "",
-        size: "",
-        poUomId: "",
-        quantity: "1.00",
-        unitPrice: "0.00",
-        amount: "0.00",
-        conversion: "1.00",
-        internalUomId: "",
-        internalQuantity: "1.00",
-        deliveryDate: new Date().toISOString().slice(0, 10),
-        remark: "",
-        hsnCode: "",
-        hsnDescription: "",
-        taxTypeId: "",
-        taxRate: "0.00",
-        taxAmount: "0.00",
-      },
-    ]);
+    setItems((cur) => [...cur, blankItem()]);
   }
 
   function removeItem(idx: number) {
@@ -472,10 +494,12 @@ export default function PurchaseOrderEditPage() {
     }
     if (!purchaserId) return setError("Purchaser is required");
     if (!currencyId) return setError("Currency is required");
-    if (!items.length) return setError("At least one item is required");
+    // Drop untouched blank lines (e.g. the auto-added trailing row) before validating/saving.
+    const lines = items.filter((it) => !isBlankItem(it));
+    if (!lines.length) return setError("At least one item is required");
 
-    for (let i = 0; i < items.length; i++) {
-      const it = items[i];
+    for (let i = 0; i < lines.length; i++) {
+      const it = lines[i];
       const ln = i + 1;
       if (it.fromMaterialProfile && !it.materialProfileId) {
         return setError(`Line ${ln}: Material Profile is required`);
@@ -498,10 +522,10 @@ export default function PurchaseOrderEditPage() {
         workOrderNo: workOrderNo || null,
         purchaseRequisitionId: purchaseRequisitionId || null,
         purchaserId,
+        paymentTerm: paymentTerm.trim() || null,
         contactPersonId: contactPersonId || null,
         email: supplierEmail,
         telNo: supplierTel,
-        faxNo: supplierFax,
         mobileNo: supplierMobile,
         currencyId,
         exchangeRate: Number(exchangeRate),
@@ -515,7 +539,7 @@ export default function PurchaseOrderEditPage() {
         millCertificate,
         certOfConformance,
         remark,
-        items: items.map((it, idx) => ({
+        items: lines.map((it, idx) => ({
           id: it.id,
           fromMaterialProfile: it.fromMaterialProfile,
           materialProfileId: it.fromMaterialProfile ? it.materialProfileId : null,
@@ -584,7 +608,8 @@ export default function PurchaseOrderEditPage() {
   const totalNum = Number(amountAfterTax) || 0;
   const baseTotal = totalNum * (Number(exchangeRate) || 0);
   const curCode = currency?.code || "";
-  const deliveryBy = items
+  const filledItems = items.filter((it) => !isBlankItem(it));
+  const deliveryBy = filledItems
     .map((it) => it.deliveryDate)
     .filter(Boolean)
     .sort()[0];
@@ -738,12 +763,38 @@ export default function PurchaseOrderEditPage() {
                   className={selectTriggerClass}
                 >
                   <option value="">— Select —</option>
-                  {data?.employees?.map((e) => (
+                  {[
+                    ...(data?.purchasers ?? []),
+                    // Keep an existing PO's purchaser visible even if their designation changed.
+                    ...(data?.employees ?? []).filter(
+                      (e) => e.id === purchaserId && !data?.purchasers?.some((p) => p.id === e.id),
+                    ),
+                  ].map((e) => (
                     <option key={e.id} value={e.id}>
                       {e.name} ({e.code})
                     </option>
                   ))}
                 </SearchableSelect>
+              </Field>
+
+              <Field label="Payment Term">
+                <input
+                  type="text"
+                  value={paymentTerm}
+                  disabled={readOnly}
+                  onChange={(e) => setPaymentTerm(e.target.value)}
+                  className={inputClass}
+                  list="po-payment-term-options"
+                  autoComplete="off"
+                  placeholder="Select or type a payment term"
+                />
+                <datalist id="po-payment-term-options">
+                  {(data?.paymentTerms ?? []).map((t) => (
+                    <option key={t.id} value={t.name}>
+                      {t.days} days
+                    </option>
+                  ))}
+                </datalist>
               </Field>
 
               <Field label="PR No">
@@ -875,16 +926,6 @@ export default function PurchaseOrderEditPage() {
                   />
                 </Field>
 
-                <Field label="Supplier Fax No">
-                  <input
-                    type="text"
-                    value={supplierFax}
-                    disabled={readOnly}
-                    onChange={(e) => setSupplierFax(e.target.value)}
-                    className={`${inputClass} tabular-nums`}
-                  />
-                </Field>
-
                 <Field label="Supplier Mobile No">
                   <input
                     type="text"
@@ -912,9 +953,9 @@ export default function PurchaseOrderEditPage() {
             title={
               <span className="inline-flex items-center gap-1.5">
                 Purchase Order Items
-                {items.length > 0 && (
+                {filledItems.length > 0 && (
                   <span className="rounded-full bg-amber-50 px-1.5 text-[11px] font-semibold tabular-nums text-amber-700 ring-1 ring-inset ring-amber-600/15">
-                    {items.length}
+                    {filledItems.length}
                   </span>
                 )}
               </span>
@@ -946,11 +987,12 @@ export default function PurchaseOrderEditPage() {
               />
             ) : (
               <div className="overflow-x-auto">
-                <table className="w-full min-w-[1244px] table-fixed text-left text-[13px]">
+                <table className="w-full min-w-[1324px] table-fixed text-left text-[13px]">
                   <colgroup>
                     <col className="w-8" />
                     <col />
-                    <col className="w-44" />
+                    <col className="w-20" />
+                    <col className="w-52" />
                     <col className="w-32" />
                     <col className="w-24" />
                     <col className="w-24" />
@@ -963,13 +1005,14 @@ export default function PurchaseOrderEditPage() {
                     <tr>
                       <th className="py-2 pl-3 pr-1 font-medium">#</th>
                       <th className="px-1.5 py-2 font-medium">Type · Material / Description</th>
+                      <th className="px-1.5 py-2 font-medium">Image</th>
                       <th className="px-1.5 py-2 font-medium">
                         <span className="flex items-end gap-1">
                           <span className="min-w-0 flex-1">HSN<span className="block normal-case text-slate-400">Supplier PN</span></span>
-                          <span className="w-16 shrink-0 text-right">Int Qty<span className="block normal-case text-transparent" aria-hidden>.</span></span>
+                          <span className="w-20 shrink-0 text-right">Int Qty<span className="block normal-case text-transparent" aria-hidden>.</span></span>
                         </span>
                       </th>
-                      <th className="px-1.5 py-2 text-right font-medium">Conv · Int UOM</th>
+                      <th className="px-1.5 py-2 font-medium">Int UOM</th>
                       <th className="px-1.5 py-2 font-medium">Shape<span className="block normal-case text-slate-400">Size</span></th>
                       <th className="px-1.5 py-2 text-right font-medium">Qty<span className="block normal-case text-slate-400">PO UOM</span></th>
                       <th className="px-1.5 py-2 text-right font-medium">Unit Price<span className="block normal-case text-slate-400">Amount</span></th>
@@ -1050,6 +1093,22 @@ export default function PurchaseOrderEditPage() {
                           </td>
 
                           <td className="px-1.5 py-1.5">
+                            {(() => {
+                              const src = it.fromMaterialProfile ? materialImageSrc(data?.materials?.find((m) => m.id === it.materialProfileId)?.imageUrl) : null;
+                              return src ? (
+                                <a href={src} target="_blank" rel="noreferrer" title="Open image" className="flex h-16 w-full items-center justify-center overflow-hidden rounded-md border border-slate-200 bg-white p-0.5">
+                                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                                  <img src={src} alt={label || "Material image"} className="max-h-full max-w-full object-contain" />
+                                </a>
+                              ) : (
+                                <div className="flex h-16 w-full items-center justify-center rounded-md border border-dashed border-slate-200 text-[10px] text-slate-400">
+                                  No image
+                                </div>
+                              );
+                            })()}
+                          </td>
+
+                          <td className="px-1.5 py-1.5">
                             <div className="flex flex-col gap-1">
                               <div className="flex gap-1">
                                 <input
@@ -1060,11 +1119,18 @@ export default function PurchaseOrderEditPage() {
                                   className={`${inputSmClass} min-w-0 font-mono`}
                                   placeholder="HSN Code"
                                 />
-                                <div
-                                  className="flex h-7 w-16 shrink-0 items-center justify-end rounded-md bg-slate-50 px-2 text-right tabular-nums text-slate-700 ring-1 ring-inset ring-slate-200"
-                                  title="Internal quantity (Qty × Conversion)"
-                                >
-                                  {it.internalQuantity}
+                                <div className="w-20 shrink-0">
+                                  <input
+                                    type="number"
+                                    step="any"
+                                    min="0"
+                                    value={it.internalQuantity}
+                                    disabled={readOnly}
+                                    onChange={(e) => updateItem(idx, { internalQuantity: e.target.value })}
+                                    className={`${inputSmClass} text-right tabular-nums [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none`}
+                                    placeholder="Int Qty"
+                                    title="Internal quantity"
+                                  />
                                 </div>
                               </div>
                               <input
@@ -1082,18 +1148,7 @@ export default function PurchaseOrderEditPage() {
                           <td className="px-1.5 py-1.5">
                             <div className="flex flex-col gap-1">
                               <div className="flex gap-1">
-                                <input
-                                  type="number"
-                                  step="0.0001"
-                                  min="0"
-                                  value={it.conversion}
-                                  disabled={readOnly}
-                                  onChange={(e) => updateItem(idx, { conversion: e.target.value })}
-                                  className={`${inputSmClass} min-w-0 text-right tabular-nums`}
-                                  placeholder="Conv"
-                                  title="Conversion"
-                                />
-                                <div className="w-14 shrink-0">
+                                <div className="min-w-0 flex-1">
                                   <SearchableSelect compact
                                     value={it.internalUomId}
                                     disabled={readOnly || !!it.purchaseRequisitionItemId}
@@ -1239,8 +1294,8 @@ export default function PurchaseOrderEditPage() {
                   </tbody>
                   <tfoot className="border-t border-slate-200 bg-slate-50/70 text-[13px]">
                     <tr>
-                      <td colSpan={5} className="py-2 pl-3 pr-1.5 text-[11px] font-medium uppercase tracking-wide text-slate-500">
-                        {items.length} line{items.length === 1 ? "" : "s"}
+                      <td colSpan={6} className="py-2 pl-3 pr-1.5 text-[11px] font-medium uppercase tracking-wide text-slate-500">
+                        {filledItems.length} line{filledItems.length === 1 ? "" : "s"}
                       </td>
                       <td className="px-3.5 py-2 text-right font-semibold tabular-nums text-slate-900">{amountBeforeTax}</td>
                       <td className="px-3.5 py-2 text-right font-medium tabular-nums text-slate-700">{taxAmount}</td>
@@ -1342,7 +1397,7 @@ export default function PurchaseOrderEditPage() {
             <dl className="space-y-2 px-4 py-3 text-[13px]">
               <div className="flex items-center justify-between gap-3">
                 <dt className="text-slate-400">Lines</dt>
-                <dd className="tabular-nums text-slate-200">{items.length}</dd>
+                <dd className="tabular-nums text-slate-200">{filledItems.length}</dd>
               </div>
               <div className="flex items-center justify-between gap-3">
                 <dt className="text-slate-400">Amount Before Tax</dt>

@@ -57,12 +57,21 @@ export async function updateProcessProfile(
     remark?: string;
     status?: string;
     mainProcessId?: string;
+    routingProcess?: string;
   }
 ) {
+  if (data.routingProcess !== undefined) {
+    const clash = await prisma.processProfile.findFirst({
+      where: { routingProcess: data.routingProcess, NOT: { id } },
+    });
+    if (clash) throw new Error("Routing process already exists");
+  }
+  // Work orders, POs and NCRs reference this row by id, so renames carry through.
   return prisma.processProfile.update({
     where: { id },
     data: {
       mainProcessId: data.mainProcessId,
+      routingProcess: data.routingProcess,
       welding: data.welding,
       sprayPainting: data.sprayPainting,
       machining: data.machining,

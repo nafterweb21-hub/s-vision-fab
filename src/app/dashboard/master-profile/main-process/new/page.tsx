@@ -14,6 +14,7 @@ export default function NewMainProcessPage() {
   const [formData, setFormData] = useState({
     process: "",
     remark: "",
+    outsource: false,
   });
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -29,6 +30,7 @@ export default function NewMainProcessPage() {
       const res = await createMainProcessAction({
         process: formData.process,
         remark: formData.remark,
+        outsource: formData.outsource,
       });
 
       if (res.success) {
@@ -95,6 +97,22 @@ export default function NewMainProcessPage() {
                 className="w-full rounded-lg border border-blue-200 px-4 py-2.5 text-sm text-blue-900 outline-none focus:ring-2 focus:ring-cyan-500 transition-all bg-white"
                 placeholder="Enter remarks..."
               />
+            </div>
+
+            <div className="space-y-1 md:col-span-2">
+              <label className="flex items-center gap-3 cursor-pointer w-fit">
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={formData.outsource}
+                  onClick={() => setFormData({ ...formData, outsource: !formData.outsource })}
+                  className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors focus:outline-none focus:ring-2 focus:ring-cyan-500 ${formData.outsource ? "bg-cyan-600" : "bg-blue-200"}`}
+                >
+                  <span className={`inline-block h-5 w-5 transform rounded-full bg-white shadow transition-transform ${formData.outsource ? "translate-x-5" : "translate-x-0.5"}`} />
+                </button>
+                <span className="text-xs font-bold text-blue-900 uppercase tracking-wider">Outsources</span>
+              </label>
+              <p className="text-[10px] text-blue-400">When on, a Subcon PO for a work order that has processes under this main process offers only those processes.</p>
             </div>
 
 

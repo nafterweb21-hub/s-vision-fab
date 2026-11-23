@@ -5,6 +5,7 @@ import {
   getStockAggregates,
   netReceived,
   onHand,
+  onHandPieces,
   available,
 } from "@/lib/stock-balance";
 
@@ -46,6 +47,7 @@ export async function GET(req: Request) {
       const agg = aggregates.get(m.id)!;
       const opening = openings.get(m.id);
       const openingStock = opening?.openingStock ?? 0;
+      const openingPieces = opening?.openingPieces ?? 0;
       const netReceivedQty = netReceived(agg);
       return {
         id: m.id,
@@ -68,6 +70,13 @@ export async function GET(req: Request) {
         netReceivedQty,
         balance: onHand(agg, openingStock),
         available: available(agg, openingStock),
+        // Pieces in the purchase UOM, shown before the weight figures.
+        pieceUom: agg.pieceUom || (openingPieces || agg.consumedPcs ? "PCS" : ""),
+        openingPieces,
+        onOrderPcs: agg.onOrderPcs,
+        netReceivedPcs: agg.receivedPcs - agg.returnedPcs,
+        consumedPcs: agg.consumedPcs,
+        balancePcs: onHandPieces(agg, openingPieces),
       };
     });
 

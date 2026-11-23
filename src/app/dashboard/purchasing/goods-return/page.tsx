@@ -5,7 +5,7 @@ import { toast as hotToast } from "react-hot-toast";
 import React, { useState, useEffect, useMemo } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Plus, SearchX, Edit2, Eye, PackageX, Send, Ban } from "lucide-react";
+import { Plus, SearchX, Edit2, Eye, PackageX, Send, Ban, Printer } from "lucide-react";
 import { EmptyState, InitialsAvatar, StatusBadge, buttonClass, type Tone } from "@/components/form-ui";
 import {
   Breadcrumb,
@@ -211,6 +211,12 @@ export default function GoodsReturnListPage() {
             disabled={!selected || selected.status === "Void" || actionLoading}
             spinning={pendingAction === "void"}
             variant="danger"
+          />
+          <ToolbarBtn
+            icon={<Printer size={12} />}
+            label="Print"
+            onClick={() => selected && window.open(`/print/goods-return/${selected.id}`, "_blank")}
+            disabled={!selected || actionLoading}
           />
           <span className="mx-0.5 hidden h-4 w-px bg-slate-200 sm:inline-block" />
           <ToolbarBtn

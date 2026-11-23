@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
+import { auth } from "@/lib/auth";
 
 import { RecordStatus } from "@/lib/status";
 export async function GET() {
@@ -17,7 +18,8 @@ export async function GET() {
       purchaseRequisitions,
       mainProcesses,
       processProfiles,
-    ] = await Promise.all([
+      paymentTerms,
+    ] =await Promise.all([
       prisma.customerProfile.findMany({
         where: { status: RecordStatus.Active },
         select: {
@@ -44,7 +46,7 @@ export async function GET() {
       }),
       prisma.employee.findMany({
         where: { status: RecordStatus.Active },
-        select: { id: true, name: true, email: true, code: true },
+        select: { id: true, name: true, email: true, code: true, designation: true },
         orderBy: { name: "asc" },
       }),
       prisma.workOrder.findMany({
@@ -97,7 +99,7 @@ export async function GET() {
       }),
       prisma.materialProfile.findMany({
         where: { status: "Active" },
-        select: { id: true, partNo: true, description: true, shape: true, size: true },
+        select: { id: true, partNo: true, description: true, shape: true, size: true, imageUrl: true },
         orderBy: { description: "asc" },
       }),
       prisma.purchaseRequisition.findMany({
@@ -124,12 +126,26 @@ export async function GET() {
         select: { id: true, routingProcess: true, mainProcessId: true, costPerMinute: true },
         orderBy: { routingProcess: "asc" },
       }),
+      prisma.paymentTermProfile.findMany({
+        where: { status: "Active" },
+        select: { id: true, name: true, days: true },
+        orderBy: { name: "asc" },
+      }),
     ]);
 
+    // Only employees whose designation is Procurement may be picked as Purchaser.
+    // `employees` stays the full list so existing POs can still show their purchaser.
+    const purchasers = employees.filter(
+      (e) => e.designation?.trim().toLowerCase() === "procurement",
+    );
+    const currentEmployeeId = await resolveCurrentEmployeeId(purchasers);
+
     return NextResponse.json({
+      currentEmployeeId,
       customers,
       companies,
       employees,
+      purchasers,
       workOrders,
       suppliers,
       currencies,
@@ -139,9 +155,33 @@ export async function GET() {
       purchaseRequisitions,
       mainProcesses,
       processProfiles,
+      paymentTerms,
     });
   } catch (e: any) {
     console.error("PO form-data error:", e);
     return NextResponse.json({ error: e.message }, { status: 500 });
+  }
+}
+
+// Purchaser defaults to the logged-in user's employee record (spec: "default login").
+// Prefer the explicitly linked employeeId, else match on email. Only returns an
+// id that is in the active-employee list, so the dropdown can actually select it.
+// The link is read from the User row, not the JWT, because the token's employeeId
+// is frozen at sign-in and would miss a link made later.
+async function resolveCurrentEmployeeId(employees: { id: string; email: string }[]) {
+  try {
+    const session = await auth();
+    if (!session?.user?.id) return null;
+    const user = await prisma.user.findUnique({
+      where: { id: session.user.id },
+      select: { employeeId: true, email: true },
+    });
+    if (!user) return null;
+    if (user.employeeId && employees.some((e) => e.id === user.employeeId)) return user.employeeId;
+    const email = user.email?.trim().toLowerCase();
+    if (!email) return null;
+    return employees.find((e) => e.email?.trim().toLowerCase() === email)?.id ?? null;
+  } catch {
+    return null;
   }
 }

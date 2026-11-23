@@ -1,88 +1,31 @@
 import { NextRequest, NextResponse } from "next/server";
-import { 
-  saveApprovalProfile, 
-  toggleApprovalProfileStatus, 
-  voidApprovalProfile 
-} from "@/lib/db-fallback";
+import { saveApprovalBand, setApprovalBandStatus } from "@/lib/approval-levels";
 
-export async function PUT(
-  req: NextRequest,
-  { params }: { params: Promise<{ id: string }> }
-) {
+type Ctx = { params: Promise<{ id: string }> };
+
+/** Edit band fields and approvers. Status is not changed here. */
+export async function PUT(req: NextRequest, { params }: Ctx) {
   try {
     const { id } = await params;
-    const body = await req.json();
-
-    if (!body.module) {
-      return NextResponse.json({ error: "Module field is mandatory" }, { status: 400 });
-    }
-
-    const minRange = body.minRange !== undefined && body.minRange !== null ? Number(body.minRange) : null;
-    const maxRange = body.maxRange !== undefined && body.maxRange !== null ? Number(body.maxRange) : null;
-
-    if (minRange !== null && maxRange !== null && minRange > maxRange) {
-      return NextResponse.json({ error: "Min Range cannot exceed Max Range" }, { status: 400 });
-    }
-
-    const data = {
-      id,
-      module: body.module,
-      actionButton: body.actionButton || null,
-      minRange,
-      maxRange,
-      status: body.status || "Active",
-      approvers: body.approvers || []
-    };
-
-    const saved = await saveApprovalProfile(data);
-    return NextResponse.json({ success: true, data: saved });
-  } catch (error: any) {
+    const res = await saveApprovalBand(await req.json(), id);
+    if (!res.ok) return NextResponse.json({ error: res.error }, { status: 400 });
+    return NextResponse.json({ success: true, data: res.data });
+  } catch (error) {
     console.error("PUT /api/profiles/approval-levels/[id] failed:", error);
-    return NextResponse.json(
-      { error: error.message || "Failed to update approval level profile" },
-      { status: 500 }
-    );
+    return NextResponse.json({ error: "Failed to update approval level profile" }, { status: 500 });
   }
 }
 
-export async function PATCH(
-  req: NextRequest,
-  { params }: { params: Promise<{ id: string }> }
-) {
+/** { status: "Active" | "Inactive" | "Void" }. There is no DELETE: the spec is void-only. */
+export async function PATCH(req: NextRequest, { params }: Ctx) {
   try {
     const { id } = await params;
     const body = await req.json();
-
-    if (!body.status) {
-      return NextResponse.json({ error: "Status field is mandatory" }, { status: 400 });
-    }
-
-    await toggleApprovalProfileStatus(id, body.status);
+    const res = await setApprovalBandStatus(id, String(body.status ?? ""));
+    if (!res.ok) return NextResponse.json({ error: res.error }, { status: 400 });
     return NextResponse.json({ success: true });
-  } catch (error: any) {
+  } catch (error) {
     console.error("PATCH /api/profiles/approval-levels/[id] failed:", error);
-    return NextResponse.json(
-      { error: error.message || "Failed to toggle profile status" },
-      { status: 500 }
-    );
-  }
-}
-
-export async function DELETE(
-  req: NextRequest,
-  { params }: { params: Promise<{ id: string }> }
-) {
-  try {
-    const { id } = await params;
-    
-    // Business rule: No DELETE anywhere - Void only
-    await voidApprovalProfile(id);
-    return NextResponse.json({ success: true, message: "Record voided successfully" });
-  } catch (error: any) {
-    console.error("DELETE /api/profiles/approval-levels/[id] failed:", error);
-    return NextResponse.json(
-      { error: error.message || "Failed to void approval level profile" },
-      { status: 500 }
-    );
+    return NextResponse.json({ error: "Failed to change approval band status" }, { status: 500 });
   }
 }

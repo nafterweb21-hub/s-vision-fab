@@ -71,6 +71,17 @@ function fmtDate(value: string | undefined): string {
   return d.toLocaleDateString(undefined, { day: "2-digit", month: "short", year: "numeric" });
 }
 
+// A line counts as filled once it has a part, any text, a price or batch detail. The header
+// quotation ref, default qty of 1, today's delivery date and a UOM alone don't make it "used".
+function isBlankSoItem(it: any): boolean {
+  if (it.id || it.partId) return false;
+  if (["vendorMaterialNo", "materialSpecification", "estimateNo", "remark", "uploadUrl"].some((k) => String(it[k] || "").trim())) return false;
+  if (Number(it.unitPrice)) return false;
+  const batches: any[] = it.batches || [];
+  if (batches.length > 1) return false;
+  return !batches.some((b) => b.noRoutingProcess || String(b.remark || "").trim() || String(b.uploadUrl || "").trim());
+}
+
 export default function SalesOrderFormPage() {
   const params = useParams();
   const id = params?.id as string;
@@ -213,7 +224,7 @@ export default function SalesOrderFormPage() {
     setItems((prev) => {
       const newItems = [...prev];
       newItems[index] = { ...newItems[index], [field]: value };
-      return newItems;
+      return withTrailingBlank(newItems, index);
     });
   };
 
@@ -234,35 +245,39 @@ export default function SalesOrderFormPage() {
       if (field === "quantity") {
         newItems[itemIndex].quantity = newBatches.reduce((sum: number, b: any) => sum + (Number(b.quantity) || 0), 0);
       }
-      return newItems;
+      return withTrailingBlank(newItems, itemIndex);
     });
   };
 
-  const addItem = () => {
-    setItems((prev) => [
-      ...prev,
+  const blankItem = (): any => ({
+    partId: "",
+    internalQuotationNo: headerQuotationRef,
+    vendorMaterialNo: "",
+    materialSpecification: "",
+    estimateNo: "",
+    remark: "",
+    uploadUrl: "",
+    quantity: 1,
+    uomId: "",
+    unitPrice: 0,
+    batches: [
       {
-        partId: "",
-        internalQuotationNo: headerQuotationRef,
-        vendorMaterialNo: "",
-        materialSpecification: "",
-        estimateNo: "",
+        quantity: 1,
+        deliveryDate: new Date().toISOString().split("T")[0],
+        noRoutingProcess: false,
         remark: "",
         uploadUrl: "",
-        quantity: 1,
-        uomId: "",
-        unitPrice: 0,
-        batches: [
-          {
-            quantity: 1,
-            deliveryDate: new Date().toISOString().split("T")[0],
-            noRoutingProcess: false,
-            remark: "",
-            uploadUrl: "",
-          }
-        ]
-      },
-    ]);
+      }
+    ]
+  });
+
+  // Typing into the last line opens a fresh blank line below it, so the user
+  // never has to click "Add Item" between entries.
+  const withTrailingBlank = (list: any[], index: number) =>
+    index === list.length - 1 && !isBlankSoItem(list[index]) ? [...list, blankItem()] : list;
+
+  const addItem = () => {
+    setItems((prev) => [...prev, blankItem()]);
   };
 
   const removeItem = (index: number) => {
@@ -328,7 +343,9 @@ export default function SalesOrderFormPage() {
   }, [amountBeforeTax, taxAmount, order.currencyId, formDataCache?.currencies]);
 
   const handleSave = async (status: string) => {
-    if (items.length === 0) {
+    // Drop untouched blank lines (e.g. the auto-added trailing row) before saving.
+    const lines = items.filter((it) => !isBlankSoItem(it));
+    if (lines.length === 0) {
       setShowValidationModal(true);
       return;
     }
@@ -348,7 +365,7 @@ export default function SalesOrderFormPage() {
         amountBeforeTax: Number(amountBeforeTax),
         taxAmount: Number(taxAmount),
         amountAfterTax: Number(amountAfterTax),
-        items,
+        items: lines,
       };
 
       const url = isNew ? `/api/sales/sales-order` : `/api/sales/sales-order/${id}`;
@@ -400,7 +417,8 @@ export default function SalesOrderFormPage() {
   const effectiveTaxRate = selectedCustomer?.isSez
     ? Number(formDataCache?.companies?.[0]?.sezTaxRate) || 0
     : Number(order.taxRate) || 0;
-  const totalQty = items.reduce((sum, it) => sum + (Number(it.quantity) || 0), 0);
+  const filledItems = items.filter((it) => !isBlankSoItem(it));
+  const totalQty = filledItems.reduce((sum, it) => sum + (Number(it.quantity) || 0), 0);
   const partLabel = (partId: string) => {
     const fg = formDataCache?.finishedGoods?.find((f: any) => f.id === partId);
     return fg ? `${fg.partNo}${fg.description ? ` · ${fg.description}` : ""}` : "";
@@ -695,9 +713,9 @@ export default function SalesOrderFormPage() {
             title={
               <span className="inline-flex items-center gap-1.5">
                 Order items
-                {items.length > 0 && (
+                {filledItems.length > 0 && (
                   <span className="rounded-full bg-amber-50 px-1.5 text-[11px] font-semibold tabular-nums text-amber-700 ring-1 ring-inset ring-amber-600/15">
-                    {items.length}
+                    {filledItems.length}
                   </span>
                 )}
               </span>
@@ -1050,7 +1068,7 @@ export default function SalesOrderFormPage() {
               <div className="flex items-center justify-between">
                 <dt className="text-slate-400">Items</dt>
                 <dd className="tabular-nums text-slate-200">
-                  {items.length}
+                  {filledItems.length}
                   <span className="ml-1.5 text-[11px] text-slate-500">· {totalQty} qty</span>
                 </dd>
               </div>

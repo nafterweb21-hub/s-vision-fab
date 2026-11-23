@@ -1,4 +1,6 @@
 import { prisma } from "@/lib/prisma";
+import { getPrintSetting } from "@/lib/print-settings";
+import { amountInWords } from "@/lib/amount-in-words";
 import { notFound } from "next/navigation";
 import PrintToolbar from "@/app/print/PrintToolbar";
 
@@ -27,7 +29,7 @@ export default async function PrintDeliveryOrderPage(
   if (!deliveryOrder) notFound();
 
   const company = await prisma.companyProfile.findFirst({ where: { status: "Active" } });
-  const settings = await prisma.generalSetting.findFirst();
+  const settings = await getPrintSetting("operations");
   
   const companyAddress = company?.address || "";
   const companyPhone = company?.phoneNo || "";
@@ -63,7 +65,7 @@ export default async function PrintDeliveryOrderPage(
           <img 
             src={settings.signatureUrl.startsWith("/uploads") ? `/api${settings.signatureUrl}` : settings.signatureUrl} 
             alt="Signature" 
-            style={{ maxHeight: "40px", margin: "0 auto 4px auto" }} 
+            style={{ maxHeight: `${settings.signatureHeight ?? 40}px`, margin: "0 auto 4px auto" }} 
           />
         )}
         <div className="signature-line">For {companyName}</div>
@@ -153,6 +155,14 @@ export default async function PrintDeliveryOrderPage(
         .footer-box { margin-top: 20px; font-size: 10px; padding: 10px; border: 1.5px solid #63a0d4; display: flex; justify-content: space-between; min-height: 80px;}
         .signature-box { width: 45%; text-align: center; display: flex; flex-direction: column; justify-content: flex-end; }
         .signature-line { border-top: 1px solid #000; width: 80%; margin: 0 auto; padding-top: 4px; font-weight: bold;}
+
+        /* Footer pinned to the bottom of the sheet. The tfoot holds an invisible copy of it
+           that reserves the same height on every page, so content never runs underneath. */
+        .footer-spacer { visibility: hidden; }
+        .page-footer { position: absolute; left: 12mm; right: 12mm; bottom: 12mm; }
+        @media print {
+          .page-footer { position: fixed; left: 0; right: 0; bottom: 0; }
+        }
       `}</style>
 
       <PrintToolbar doc="delivery-order" id={id} label="Print DO" />
@@ -185,7 +195,7 @@ export default async function PrintDeliveryOrderPage(
           <tfoot>
             <tr>
               <td>
-                {footer}
+                <div className="footer-spacer" aria-hidden="true">{footer}</div>
               </td>
             </tr>
           </tfoot>
@@ -310,6 +320,13 @@ export default async function PrintDeliveryOrderPage(
                   <td className="text-right">{fmtMoney(valueOfGoods)}</td>
                 </tr>
               )}
+              {showValue && (
+                <tr className="value-words">
+                  <td colSpan={colCount} className="text-left">
+                    Amount in words: <span className="dyn">{amountInWords(valueOfGoods, "INR")}</span>
+                  </td>
+                </tr>
+              )}
             </tbody>
           </table>
         </div>
@@ -318,6 +335,9 @@ export default async function PrintDeliveryOrderPage(
             </tr>
           </tbody>
         </table>
+
+        {/* Screen: pinned to the bottom of the page. Print: fixed to the bottom of every sheet. */}
+        <div className="page-footer">{footer}</div>
       </div>
     </>
   );

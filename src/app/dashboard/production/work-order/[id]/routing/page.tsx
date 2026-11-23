@@ -1,3 +1,4 @@
+import { decodeRouteParam } from "@/lib/work-order-url";
 import { prisma } from "@/lib/prisma";
 import { notFound } from "next/navigation";
 import { GitBranch, Layers, CalendarClock, Link2 } from "lucide-react";
@@ -18,13 +19,21 @@ export default async function WorkOrderRoutingPage({
 }: {
   params: Promise<{ id: string }>;
 }) {
-  const { id } = await params;
+  const { id: rawId } = await params;
+  const id = decodeRouteParam(rawId);
 
   const session = await auth();
   const userRole = session?.user?.role;
   
   const bypassRoles = ["Admin", "VIEWER", "Production Manager", "QC", "QC Manager"];
   const shouldFilterByRole = userRole && !bypassRoles.some((r) => r.toLowerCase() === userRole.toLowerCase());
+  // Processes are mapped to designations (Process Designation Mapping): a filtered user sees only
+  // the routing rows their own designation may run.
+  const userEmployeeId = session?.user?.employeeId;
+  const userDesignation =
+    shouldFilterByRole && userEmployeeId
+      ? (await prisma.employee.findUnique({ where: { id: userEmployeeId }, select: { designation: true } }))?.designation?.trim() ?? ""
+      : "";
 
   const workOrder = await prisma.workOrder.findUnique({
     where: { workOrderNo: id },
@@ -37,7 +46,7 @@ export default async function WorkOrderRoutingPage({
           routingProcesses: {
             where: shouldFilterByRole ? {
               routingProcess: {
-                allowedRoles: { some: { name: userRole } }
+                allowedDesignations: { some: { designation: { equals: userDesignation, mode: "insensitive" } } }
               }
             } : undefined,
             orderBy: { sequence: "asc" },

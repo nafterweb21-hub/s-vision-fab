@@ -40,6 +40,7 @@ export async function createMaterialProfile(data: {
   size?: string;
   categoryId: string;
   remark?: string;
+  imageUrl?: string | null;
 }) {
   try {
     const newMaterial = await createMaterial(data);
@@ -56,6 +57,7 @@ export async function updateMaterialProfile(id: string, data: {
   size?: string;
   categoryId: string;
   remark?: string;
+  imageUrl?: string | null;
 }) {
   try {
     const updated = await updateMaterial(id, data);

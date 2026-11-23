@@ -22,7 +22,7 @@ export default function FilesPanel({ workOrderNo }: { workOrderNo: string }) {
   const id = workOrderNo;
 
   const [files, setFiles] = useState<any[]>([]);
-  const [categories, setCategories] = useState<{ id: string; name: string }[]>([]);
+  const [categories, setCategories] = useState<{ id: string; name: string; status: string }[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [isDialogOpen, setIsDialogOpen] = useState(false);
   const [filterCategory, setFilterCategory] = useState<string>("All");
@@ -185,7 +185,7 @@ export default function FilesPanel({ workOrderNo }: { workOrderNo: string }) {
       </div>
 
       {isDialogOpen && (
-        <UploadFileDialog workOrderNo={id} categories={categories} onClose={() => setIsDialogOpen(false)} onSuccess={loadData} />
+        <UploadFileDialog workOrderNo={id} categories={categories.filter((c) => c.status === "Active")} onClose={() => setIsDialogOpen(false)} onSuccess={loadData} />
       )}
     </>
   );

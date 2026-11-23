@@ -34,6 +34,8 @@ export interface ProfileMeta {
   /** Form fields rendered by the generic `[type]` page, in display order. */
   fields: ProfileFieldConfig[];
   includes?: unknown;
+  /** Records are voided (status "Void"), never hard-deleted. DELETE is refused. */
+  voidOnly?: boolean;
 }
 
 export const PROFILE_REGISTRY: Record<string, ProfileMeta> = {
@@ -93,14 +95,16 @@ export const PROFILE_REGISTRY: Record<string, ProfileMeta> = {
     mandatoryFields: ["machineCode", "machineNo", "brand", "model", "machineCategory"],
     uniqueFields: ["machineCode"],
     searchFields: ["machineCode", "machineNo", "brand", "model"],
+    voidOnly: true,
     fields: [
       { name: "machineCode", label: "Machine Code", type: "text", required: true, placeholder: "e.g. MC-001" },
       { name: "machineNo", label: "Machine No", type: "text", required: true },
       { name: "brand", label: "Brand", type: "text", required: true },
       { name: "model", label: "Model", type: "text", required: true },
-      { name: "machineCategory", label: "Machine Category", type: "text", required: true },
-      { name: "machineType", label: "Machine Type", type: "text" },
-      { name: "operationType", label: "Operation Type", type: "text" },
+      // Exact values matter: Work Order, Terminal and CoC filter machines on machineCategory.
+      { name: "machineCategory", label: "Machine Category", type: "select", required: true, options: [{ label: "Welding Machine", value: "Welding Machine" }, { label: "Machine", value: "Machine" }] },
+      { name: "machineType", label: "Machine Type", type: "select", options: [{ label: "CNC", value: "CNC" }, { label: "Convention", value: "Convention" }] },
+      { name: "operationType", label: "Operation Type", type: "select", options: [{ label: "Milling", value: "Milling" }, { label: "Turning", value: "Turning" }] },
       { name: "current", label: "Current", type: "text" },
       { name: "serialNo", label: "Serial No", type: "text" },
       { name: "remark", label: "Remark", type: "text", placeholder: "Optional" },
@@ -139,12 +143,14 @@ export const PROFILE_REGISTRY: Record<string, ProfileMeta> = {
     mandatoryFields: ["bankName", "accountName", "accountNo"],
     uniqueFields: ["accountNo"],
     searchFields: ["bankName", "accountName", "accountNo"],
+    voidOnly: true,
+    // swiftCode / branchCode hold the IFSC code and branch name; invoices print them as "IFSC" / "Branch".
     fields: [
       { name: "bankName", label: "Bank Name", type: "text", required: true },
       { name: "accountName", label: "Account Name", type: "text", required: true },
       { name: "accountNo", label: "Account No", type: "text", required: true },
-      { name: "swiftCode", label: "SWIFT Code", type: "text" },
-      { name: "branchCode", label: "Branch Code", type: "text" },
+      { name: "swiftCode", label: "IFSC Code", type: "text" },
+      { name: "branchCode", label: "Branch", type: "text" },
       { name: "remark", label: "Remark", type: "text", placeholder: "Optional" },
     ],
   },

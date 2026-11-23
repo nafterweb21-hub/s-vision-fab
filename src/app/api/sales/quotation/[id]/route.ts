@@ -11,6 +11,7 @@ export async function GET(_request: Request, ctx: { params: Promise<{ id: string
         items: { orderBy: { sortOrder: "asc" } },
         customer: { include: { contactPersons: true, addresses: true } },
         salesperson: true,
+        preparedBy: true,
         currency: true,
         taxType: true,
         paymentTerm: true,

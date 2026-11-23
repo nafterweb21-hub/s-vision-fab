@@ -3,8 +3,19 @@ import { useParams } from "next/navigation";
 import { customConfirm } from "@/lib/customConfirm";
 import { toast as hotToast } from "react-hot-toast";
 
-import React, { useState, useEffect, useTransition, use } from "react";
+import React, { useState, useEffect, useTransition } from "react";
 import Link from "next/link";
+import { ArrowLeft, Check, Hash, Loader2, MapPin, Save, StickyNote, Users } from "lucide-react";
+import { Card, InitialsAvatar, MetaChip, StatusBadge, buttonClass, textareaClass } from "@/components/form-ui";
+import { ErrorBlock, LoadingBlock } from "@/components/purchasing/DocListParts";
+import {
+  AddressesCard,
+  ContactPersonsCard,
+  type AddressRow,
+  type ContactPersonData,
+  type ContactPersonRow,
+  type SaveResult,
+} from "@/components/master-profile/ProfileParts";
 import {
   getSupplierDetail,
   updateSupplierRemarks,
@@ -20,837 +31,203 @@ import {
   deleteAddress,
 } from "../actions";
 
-interface ContactPerson {
-  id: string;
-  supplierId: string;
-  contactPersonName: string;
-  telNo: string | null;
-  mobileNo: string | null;
-  faxNo: string | null;
-  email: string | null;
-  designation: string | null;
-  status: string;
-  isDefault: boolean;
-}
-
-interface SupplierAddress {
-  id: string;
-  supplierId: string;
-  address: string;
-  status: string;
-  isDefault: boolean;
-}
-
 interface SupplierFullDetail {
   id: string;
   supplierCode: string;
   supplierName: string;
   remarks: string | null;
   status: string;
-  contactPersons: ContactPerson[];
-  addresses: SupplierAddress[];
+  contactPersons: ContactPersonRow[];
+  addresses: AddressRow[];
 }
 
-interface PageProps {
-  params: Promise<{ id: string }>;
-}
+const BASE = "/dashboard/admin/master-profile/supplier";
 
 export default function ManageSupplierPage() {
   const params = useParams();
-  const id = params?.id as string;
-  const supplierId = id;
+  const supplierId = params?.id as string;
 
-  const [supplierDetail, setSupplierDetail] = useState<SupplierFullDetail | null>(null);
+  const [detail, setDetail] = useState<SupplierFullDetail | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [detailTab, setDetailTab] = useState<"general" | "contacts" | "addresses">("general");
-
-  // Remarks edit states
   const [remarksEdit, setRemarksEdit] = useState("");
-  const [remarksSuccess, setRemarksSuccess] = useState(false);
-
-  // Contact form states
-  const [isContactFormOpen, setIsContactFormOpen] = useState(false);
-  const [contactEditId, setContactEditId] = useState<string | null>(null);
-  const [contactName, setContactName] = useState("");
-  const [contactTel, setContactTel] = useState("");
-  const [contactMobile, setContactMobile] = useState("");
-  const [contactFax, setContactFax] = useState("");
-  const [contactEmail, setContactEmail] = useState("");
-  const [contactDesignation, setContactDesignation] = useState("");
-  const [contactIsDefault, setContactIsDefault] = useState(false);
-  const [contactFormError, setContactFormError] = useState<string | null>(null);
-
-  // Address form states
-  const [isAddressFormOpen, setIsAddressFormOpen] = useState(false);
-  const [addressEditId, setAddressEditId] = useState<string | null>(null);
-  const [addressText, setAddressText] = useState("");
-  const [addressIsDefault, setAddressIsDefault] = useState(false);
-  const [addressFormError, setAddressFormError] = useState<string | null>(null);
-
+  const [remarksSaved, setRemarksSaved] = useState(false);
   const [isPending, startTransition] = useTransition();
 
+  const reload = async () => {
+    const res = await getSupplierDetail(supplierId);
+    if (res.success && res.data) {
+      setDetail(res.data as SupplierFullDetail);
+      return res.data as SupplierFullDetail;
+    }
+    setErrorMsg(res.error || "Failed to load supplier details.");
+    return null;
+  };
+
   useEffect(() => {
-    if (!id) return;
-    const loadSupplierData = async () => {
+    if (!supplierId) return;
+    (async () => {
       setIsLoading(true);
       setErrorMsg(null);
-      const res = await getSupplierDetail(supplierId);
-      if (res.success && res.data) {
-        const data = res.data as SupplierFullDetail;
-        setSupplierDetail(data);
-        setRemarksEdit(data.remarks || "");
-      } else {
-        setErrorMsg(res.error || "Failed to load supplier details.");
-      }
+      const data = await reload();
+      if (data) setRemarksEdit(data.remarks || "");
       setIsLoading(false);
-    };
-
-    const run = async () => {
-      await loadSupplierData();
-    };
-    run();
+    })();
   }, [supplierId]);
 
-  const handleSaveRemarks = async () => {
-    setRemarksSuccess(false);
+  /** Run an action, then refresh the detail; toast on failure. */
+  const run = (fn: () => Promise<SaveResult>, failMsg: string) =>
+    startTransition(async () => {
+      const res = await fn();
+      if (res.success) await reload();
+      else hotToast.error(res.error || failMsg);
+    });
+
+  const handleSaveRemarks = () => {
+    setRemarksSaved(false);
     startTransition(async () => {
       const res = await updateSupplierRemarks(supplierId, remarksEdit);
       if (res.success) {
-        setRemarksSuccess(true);
-        // Refresh local details
-        const updated = await getSupplierDetail(supplierId);
-        if (updated.success && updated.data) {
-          setSupplierDetail(updated.data as SupplierFullDetail);
-        }
+        setRemarksSaved(true);
+        await reload();
       } else {
         hotToast.error(res.error || "Failed to update remarks.");
       }
     });
   };
 
-  // Contact Persons action handlers
-  const handleOpenAddContact = () => {
-    setContactEditId(null);
-    setContactName("");
-    setContactTel("");
-    setContactMobile("");
-    setContactFax("");
-    setContactEmail("");
-    setContactDesignation("");
-    setContactIsDefault(false);
-    setContactFormError(null);
-    setIsContactFormOpen(true);
-  };
-
-  const handleOpenEditContact = (c: ContactPerson) => {
-    setContactEditId(c.id);
-    setContactName(c.contactPersonName);
-    setContactTel(c.telNo || "");
-    setContactMobile(c.mobileNo || "");
-    setContactFax(c.faxNo || "");
-    setContactEmail(c.email || "");
-    setContactDesignation(c.designation || "");
-    setContactIsDefault(c.isDefault);
-    setContactFormError(null);
-    setIsContactFormOpen(true);
-  };
-
-  const handleContactSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setContactFormError(null);
-    const name = contactName.trim();
-    if (!name) {
-      setContactFormError("Contact Person name is required.");
-      return;
-    }
-
-    startTransition(async () => {
-      let res;
-      if (contactEditId) {
-        res = await updateContactPerson(contactEditId, {
-          contactPersonName: name,
-          telNo: contactTel.trim() || undefined,
-          mobileNo: contactMobile.trim() || undefined,
-          faxNo: contactFax.trim() || undefined,
-          email: contactEmail.trim() || undefined,
-          designation: contactDesignation.trim() || undefined,
-        });
-      } else {
-        res = await addContactPerson(supplierId, {
-          contactPersonName: name,
-          telNo: contactTel.trim() || undefined,
-          mobileNo: contactMobile.trim() || undefined,
-          faxNo: contactFax.trim() || undefined,
-          email: contactEmail.trim() || undefined,
-          designation: contactDesignation.trim() || undefined,
-          isDefault: contactIsDefault,
-        });
-      }
-
-      if (res.success) {
-        setIsContactFormOpen(false);
-        // Reload details
-        const updated = await getSupplierDetail(supplierId);
-        if (updated.success && updated.data) {
-          setSupplierDetail(updated.data as SupplierFullDetail);
-        }
-      } else {
-        setContactFormError(res.error || "Failed to save contact person.");
-      }
-    });
-  };
-
-  const handleToggleContactStatus = async (id: string) => {
-    startTransition(async () => {
-      const res = await toggleContactPersonStatus(id);
-      if (res.success) {
-        const updated = await getSupplierDetail(supplierId);
-        if (updated.success && updated.data) {
-          setSupplierDetail(updated.data as SupplierFullDetail);
-        }
-      } else {
-        hotToast.error(res.error || "Failed to toggle status.");
-      }
-    });
-  };
-
-  const handleSetContactDefault = async (id: string) => {
-    startTransition(async () => {
-      const res = await setContactPersonDefault(id, supplierId);
-      if (res.success) {
-        const updated = await getSupplierDetail(supplierId);
-        if (updated.success && updated.data) {
-          setSupplierDetail(updated.data as SupplierFullDetail);
-        }
-      } else {
-        hotToast.error(res.error || "Failed to set default contact.");
-      }
-    });
-  };
-
-  const handleDeleteContact = async (id: string) => {
-    if (await customConfirm("Are you sure you want to delete this contact person?")) {
-      startTransition(async () => {
-        const res = await deleteContactPerson(id);
-        if (res.success) {
-          const updated = await getSupplierDetail(supplierId);
-          if (updated.success && updated.data) {
-            setSupplierDetail(updated.data as SupplierFullDetail);
-          }
-        } else {
-          hotToast.error(res.error || "Failed to delete contact.");
-        }
-      });
-    }
-  };
-
-  // Address action handlers
-  const handleOpenAddAddress = () => {
-    setAddressEditId(null);
-    setAddressText("");
-    setAddressIsDefault(false);
-    setAddressFormError(null);
-    setIsAddressFormOpen(true);
-  };
-
-  const handleOpenEditAddress = (a: SupplierAddress) => {
-    setAddressEditId(a.id);
-    setAddressText(a.address);
-    setAddressIsDefault(a.isDefault);
-    setAddressFormError(null);
-    setIsAddressFormOpen(true);
-  };
-
-  const handleAddressSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setAddressFormError(null);
-    const txt = addressText.trim();
-    if (!txt) {
-      setAddressFormError("Address text is required.");
-      return;
-    }
-
-    startTransition(async () => {
-      let res;
-      if (addressEditId) {
-        res = await updateAddress(addressEditId, txt);
-      } else {
-        res = await addAddress(supplierId, {
-          address: txt,
-          isDefault: addressIsDefault,
-        });
-      }
-
-      if (res.success) {
-        setIsAddressFormOpen(false);
-        const updated = await getSupplierDetail(supplierId);
-        if (updated.success && updated.data) {
-          setSupplierDetail(updated.data as SupplierFullDetail);
-        }
-      } else {
-        setAddressFormError(res.error || "Failed to save address.");
-      }
-    });
-  };
-
-  const handleToggleAddressStatus = async (id: string) => {
-    startTransition(async () => {
-      const res = await toggleAddressStatus(id);
-      if (res.success) {
-        const updated = await getSupplierDetail(supplierId);
-        if (updated.success && updated.data) {
-          setSupplierDetail(updated.data as SupplierFullDetail);
-        }
-      } else {
-        hotToast.error(res.error || "Failed to toggle status.");
-      }
-    });
-  };
-
-  const handleSetAddressDefault = async (id: string) => {
-    startTransition(async () => {
-      const res = await setAddressDefault(id, supplierId);
-      if (res.success) {
-        const updated = await getSupplierDetail(supplierId);
-        if (updated.success && updated.data) {
-          setSupplierDetail(updated.data as SupplierFullDetail);
-        }
-      } else {
-        hotToast.error(res.error || "Failed to set default address.");
-      }
-    });
-  };
-
-  const handleDeleteAddress = async (id: string) => {
-    if (await customConfirm("Are you sure you want to delete this address?")) {
-      startTransition(async () => {
-        const res = await deleteAddress(id);
-        if (res.success) {
-          const updated = await getSupplierDetail(supplierId);
-          if (updated.success && updated.data) {
-            setSupplierDetail(updated.data as SupplierFullDetail);
-          }
-        } else {
-          hotToast.error(res.error || "Failed to delete address.");
-        }
-      });
-    }
-  };
-
   if (isLoading) {
     return (
-      <div className="flex h-72 items-center justify-center bg-white">
-        <div className="h-8 w-8 animate-spin rounded-full border-4 border-blue-200 border-t-blue-600" />
+      <div className="rounded-xl border border-slate-200 bg-white">
+        <LoadingBlock label="Loading supplier..." />
       </div>
     );
   }
 
-  if (errorMsg || !supplierDetail) {
+  if (errorMsg || !detail) {
     return (
-      <div className="w-full space-y-6 bg-white py-6 text-center text-black">
-        <h2 className="text-xl font-bold text-red-600">Error loading details</h2>
-        <p className="text-sm text-blue-600">{errorMsg || "Supplier not found."}</p>
-        <Link
-          href="/dashboard/admin/master-profile/supplier"
-          className="inline-flex items-center gap-1.5 text-sm font-bold text-blue-600 hover:text-blue-500 transition-colors"
-        >
-          Back to Suppliers
+      <div className="space-y-3">
+        <Link href={BASE} className="inline-flex items-center gap-1 text-[11px] text-slate-500 hover:text-indigo-600">
+          <ArrowLeft size={12} /> Supplier Profile
         </Link>
+        <div className="rounded-xl border border-slate-200 bg-white">
+          <ErrorBlock message={errorMsg || "Supplier not found."} />
+        </div>
       </div>
     );
   }
+
+  const remarksDirty = remarksEdit !== (detail.remarks || "");
+  const activeContacts = detail.contactPersons.filter((c) => c.status === "Active").length;
+  const activeAddresses = detail.addresses.filter((a) => a.status === "Active").length;
+
+  const saveContact = async (data: ContactPersonData, editId: string | null, isDefault: boolean) => {
+    const res = editId ? await updateContactPerson(editId, data) : await addContactPerson(supplierId, { ...data, isDefault });
+    if (res.success) await reload();
+    return res;
+  };
+
+  const saveAddress = async (address: string, editId: string | null, isDefault: boolean) => {
+    const res = editId ? await updateAddress(editId, address) : await addAddress(supplierId, { address, isDefault });
+    if (res.success) await reload();
+    return res;
+  };
 
   return (
-    <div className="w-full space-y-6 bg-white text-black p-6 md:p-8 rounded-2xl shadow-sm border border-blue-100">
-      {/* Navigation & Header */}
-      <div className="flex flex-col gap-2 md:flex-row md:items-center md:justify-between">
-        <div className="space-y-2">
-          <Link
-            href="/dashboard/admin/master-profile/supplier"
-            className="inline-flex items-center gap-1.5 text-base font-bold text-blue-600 hover:text-blue-600 transition-colors"
-          >
-            <svg className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24">
-              <path strokeLinecap="round" strokeLinejoin="round" d="M10.5 19.5L3 12m0 0l7.5-7.5M3 12h18" />
-            </svg>
-            Back to Suppliers
-          </Link>
-          <div className="flex items-center gap-4">
-            <h1 className="text-3xl font-bold tracking-tight text-black">
-              Manage Supplier
-            </h1>
-            <span className="rounded-md border border-blue-200 bg-blue-50 px-3 py-1.5 text-base font-bold text-blue-700">
-              {supplierDetail.supplierCode}
-            </span>
+    <div className="w-full space-y-4">
+      {/* Document header */}
+      <div className="sticky top-0 z-20 -mx-1 overflow-hidden rounded-xl border border-slate-200 bg-white/90 shadow-[0_1px_3px_rgba(15,23,42,0.06)] backdrop-blur-md">
+        <div className="h-0.5 bg-gradient-to-r from-indigo-500 via-indigo-500 to-violet-500" />
+        <div className="flex flex-col gap-2.5 px-4 py-2.5 lg:flex-row lg:items-center lg:justify-between">
+          <div className="flex min-w-0 items-center gap-3">
+            <InitialsAvatar name={detail.supplierName} size="md" />
+            <div className="min-w-0 space-y-1">
+              <Link href={BASE} className="inline-flex items-center gap-1 text-[11px] text-slate-500 hover:text-indigo-600">
+                <ArrowLeft size={12} /> Supplier Profile
+              </Link>
+              <div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1">
+                <h1 className="truncate text-lg font-semibold leading-tight text-slate-900">{detail.supplierName}</h1>
+                <StatusBadge status={detail.status} size="md" />
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <MetaChip icon={Hash} label="Code">{detail.supplierCode}</MetaChip>
+                <MetaChip icon={Users} label="Contacts">
+                  {activeContacts} / {detail.contactPersons.length} active
+                </MetaChip>
+                <MetaChip icon={MapPin} label="Addresses">
+                  {activeAddresses} / {detail.addresses.length} active
+                </MetaChip>
+              </div>
+            </div>
           </div>
-          <p className="text-base text-blue-500">
-            {supplierDetail.supplierName}
-          </p>
+          <div className="flex flex-wrap items-center gap-2 lg:justify-end">
+            <Link href={BASE} className={buttonClass("ghost", "md")}>Back</Link>
+          </div>
         </div>
       </div>
 
-      {/* Main Layout - Centered Tab Selector */}
-      <div className="flex border-b border-blue-200 mb-8 shrink-0 justify-center gap-4">
-        <button
-          onClick={() => {
-            setDetailTab("general");
-            setIsContactFormOpen(false);
-            setIsAddressFormOpen(false);
-          }}
-          className={`px-8 py-4 text-base md:text-lg font-bold border-b-2 transition-all cursor-pointer ${
-            detailTab === "general"
-              ? "border-blue-600 text-blue-600"
-              : "border-transparent text-blue-500 hover:text-blue-800"
-          }`}
+      <div className="min-w-0 space-y-4">
+        <Card
+          icon={StickyNote}
+          tone="amber"
+          title="Remarks"
+          description="Internal notes about this supplier"
+          actions={
+            remarksSaved && !remarksDirty ? (
+              <span className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-600">
+                <Check size={12} /> Saved
+              </span>
+            ) : null
+          }
         >
-          General Info
-        </button>
-        <button
-          onClick={() => {
-            setDetailTab("contacts");
-            setIsContactFormOpen(false);
-            setIsAddressFormOpen(false);
-          }}
-          className={`px-8 py-4 text-base md:text-lg font-bold border-b-2 transition-all cursor-pointer ${
-            detailTab === "contacts"
-              ? "border-blue-600 text-blue-600"
-              : "border-transparent text-blue-500 hover:text-blue-800"
-          }`}
-        >
-          Contact Persons ({supplierDetail.contactPersons.length})
-        </button>
-        <button
-          onClick={() => {
-            setDetailTab("addresses");
-            setIsContactFormOpen(false);
-            setIsAddressFormOpen(false);
-          }}
-          className={`px-8 py-4 text-base md:text-lg font-bold border-b-2 transition-all cursor-pointer ${
-            detailTab === "addresses"
-              ? "border-blue-600 text-blue-600"
-              : "border-transparent text-blue-500 hover:text-blue-800"
-          }`}
-        >
-          Addresses ({supplierDetail.addresses.length})
-        </button>
-      </div>
-
-      {/* Tab Content Areas */}
-      <div className="w-full min-h-[460px]">
-        
-        {/* GENERAL INFO TAB */}
-        {detailTab === "general" && (
-          <div className="flex flex-col gap-6 w-full">
-            <h3 className="text-xl font-bold text-black border-b border-blue-150 pb-3">
-              General Info
-            </h3>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
-              <div className="flex flex-col gap-2">
-                <span className="text-sm font-bold text-blue-500 uppercase tracking-wider">Supplier Code</span>
-                <div className="rounded-lg bg-blue-50 border border-blue-200 px-4 py-3 text-base font-bold text-blue-800">
-                  {supplierDetail.supplierCode}
-                </div>
-              </div>
-
-              <div className="flex flex-col gap-2">
-                <span className="text-sm font-bold text-blue-500 uppercase tracking-wider">Supplier Name</span>
-                <div className="rounded-lg bg-blue-50 border border-blue-200 px-4 py-3 text-base font-medium text-blue-850">
-                  {supplierDetail.supplierName}
-                </div>
-              </div>
-            </div>
-
-            <div className="flex flex-col gap-2">
-              <label className="text-sm font-bold text-blue-500 uppercase tracking-wider">Remarks</label>
-              <textarea
-                placeholder="Enter remarks..."
-                value={remarksEdit}
-                onChange={(e) => setRemarksEdit(e.target.value)}
-                className="rounded-lg glossy-input px-4 py-3 text-base outline-hidden resize-none w-full min-h-[160px] focus:ring-2 focus:ring-blue-500/20"
-              />
-            </div>
-
-            <div className="flex items-center gap-4 pt-3">
-              <button
-                onClick={handleSaveRemarks}
-                disabled={isPending}
-                className="rounded-lg glossy-button-blue px-5 py-2.5 text-base font-bold text-white shadow-xs cursor-pointer"
-              >
-                Save Remarks
-              </button>
-              {remarksSuccess && (
-                <span className="text-sm text-green-600 font-bold flex items-center gap-1.5">
-                  <svg className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24">
-                    <path strokeLinecap="round" strokeLinejoin="round" d="M4.5 12.75l6 6 9-13.5" />
-                  </svg>
-                  Saved Successfully
-                </span>
-              )}
-            </div>
+          <textarea
+            rows={3}
+            placeholder="Notes about this supplier..."
+            value={remarksEdit}
+            onChange={(e) => {
+              setRemarksEdit(e.target.value);
+              setRemarksSaved(false);
+            }}
+            className={`${textareaClass} resize-y`}
+          />
+          <div className="mt-3 flex justify-end">
+            <button type="button" onClick={handleSaveRemarks} disabled={isPending || !remarksDirty} className={buttonClass("primary", "md")}>
+              {isPending && remarksDirty ? <Loader2 size={14} className="animate-spin" /> : <Save size={14} />}
+              Save Remarks
+            </button>
           </div>
-        )}
+        </Card>
 
-        {/* CONTACT PERSONS TAB */}
-        {detailTab === "contacts" && (
-          <div className="flex-1 flex flex-col gap-6">
-            <div className="flex justify-between items-center shrink-0">
-              <h3 className="text-xl font-bold text-black uppercase tracking-wider">
-                Contact Persons List
-              </h3>
-              {!isContactFormOpen && (
-                <button
-                  onClick={handleOpenAddContact}
-                  className="rounded-lg glossy-button-blue px-5 py-2.5 text-sm font-bold text-white shadow-xs cursor-pointer"
-                >
-                  Add Contact Person
-                </button>
-              )}
-            </div>
+        <div className="min-w-0 space-y-4">
+          <ContactPersonsCard
+            contacts={detail.contactPersons}
+            faxLabel="GST No"
+            busy={isPending}
+            onSave={saveContact}
+            onToggle={(id) => run(() => toggleContactPersonStatus(id), "Failed to toggle status.")}
+            onSetDefault={(id) => run(() => setContactPersonDefault(id, supplierId), "Failed to set default contact.")}
+            onRemove={async (id) => {
+              if (await customConfirm("Void this contact person? Voided records are retained for audit."))
+                run(() => deleteContactPerson(id), "Failed to void contact.");
+            }}
+            removeLabel="Void"
+            emptyHint="Add a contact to use on purchase orders."
+          />
 
-            {isContactFormOpen ? (
-              <form onSubmit={handleContactSubmit} className="border-b border-blue-200 pb-6 mb-6 space-y-6 w-full">
-                <h4 className="text-base font-bold uppercase tracking-wider text-blue-700">
-                  {contactEditId ? "Edit Contact Details" : "Add New Contact"}
-                </h4>
-                {contactFormError && (
-                  <div className="rounded-md bg-red-50 border border-red-200 p-3 text-sm text-red-800">
-                    {contactFormError}
-                  </div>
-                )}
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-6">
-                  <div className="flex flex-col gap-2">
-                    <label className="text-sm font-bold text-blue-600">Contact Person <span className="text-red-500">*</span></label>
-                    <input
-                      type="text"
-                      required
-                      value={contactName}
-                      onChange={(e) => setContactName(e.target.value)}
-                      className="rounded-lg glossy-input px-4 py-2.5 text-base"
-                      placeholder="e.g. John Doe"
-                    />
-                  </div>
-                  <div className="flex flex-col gap-2">
-                    <label className="text-sm font-bold text-blue-600">Tel No</label>
-                    <input
-                      type="text"
-                      value={contactTel}
-                      onChange={(e) => setContactTel(e.target.value)}
-                      className="rounded-lg glossy-input px-4 py-2.5 text-base"
-                      placeholder="Tel number"
-                    />
-                  </div>
-                  <div className="flex flex-col gap-2">
-                    <label className="text-sm font-bold text-blue-600">Mobile No</label>
-                    <input
-                      type="text"
-                      value={contactMobile}
-                      onChange={(e) => setContactMobile(e.target.value)}
-                      className="rounded-lg glossy-input px-4 py-2.5 text-base"
-                      placeholder="Mobile number"
-                    />
-                  </div>
-                  <div className="flex flex-col gap-2">
-                    <label className="text-sm font-bold text-blue-600">Fax No</label>
-                    <input
-                      type="text"
-                      value={contactFax}
-                      onChange={(e) => setContactFax(e.target.value)}
-                      className="rounded-lg glossy-input px-4 py-2.5 text-base"
-                      placeholder="Fax number"
-                    />
-                  </div>
-                  <div className="flex flex-col gap-2">
-                    <label className="text-sm font-bold text-blue-600">Email</label>
-                    <input
-                      type="email"
-                      value={contactEmail}
-                      onChange={(e) => setContactEmail(e.target.value)}
-                      className="rounded-lg glossy-input px-4 py-2.5 text-base"
-                      placeholder="Email address"
-                    />
-                  </div>
-                  <div className="flex flex-col gap-2">
-                    <label className="text-sm font-bold text-blue-600">Designation</label>
-                    <input
-                      type="text"
-                      value={contactDesignation}
-                      onChange={(e) => setContactDesignation(e.target.value)}
-                      className="rounded-lg glossy-input px-4 py-2.5 text-base"
-                      placeholder="e.g. Sales Executive"
-                    />
-                  </div>
-                </div>
-                {!contactEditId && (
-                  <div className="flex items-center gap-3 pt-2">
-                    <input
-                      type="checkbox"
-                      id="manageContactDefault"
-                      checked={contactIsDefault}
-                      onChange={(e) => setContactIsDefault(e.target.checked)}
-                      className="h-5 w-5 rounded border-blue-300 text-blue-600 cursor-pointer"
-                    />
-                    <label htmlFor="manageContactDefault" className="text-sm font-semibold text-blue-700 cursor-pointer select-none">
-                      Set as Default Contact Person
-                    </label>
-                  </div>
-                )}
-                <div className="flex items-center gap-3 justify-end pt-2">
-                  <button
-                    type="button"
-                    onClick={() => setIsContactFormOpen(false)}
-                    className="rounded-lg glossy-button-white px-5 py-2.5 text-sm font-semibold cursor-pointer"
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    type="submit"
-                    disabled={isPending}
-                    className="rounded-lg glossy-button-blue px-5 py-2.5 text-sm font-bold text-white cursor-pointer"
-                  >
-                    Save Contact
-                  </button>
-                </div>
-              </form>
-            ) : supplierDetail.contactPersons.length === 0 ? (
-              <div className="flex-1 flex flex-col items-center justify-center text-center p-8 border border-dashed border-blue-200 rounded-lg">
-                <p className="text-base font-semibold text-blue-800">No contacts defined</p>
-                <p className="text-sm text-blue-550 mt-1">Click Add Contact Person to define supplier contacts.</p>
-              </div>
-            ) : (
-              <div className="flex-1 overflow-x-auto">
-                <table className="w-full text-left border-collapse">
-                  <thead>
-                    <tr className="border-b border-blue-200 bg-blue-50 font-bold text-blue-700 sticky top-0">
-                      <th className="px-4 py-3.5 text-sm font-bold">Name</th>
-                      <th className="px-4 py-3.5 text-sm font-bold">Phone Details</th>
-                      <th className="px-4 py-3.5 text-sm font-bold">Email</th>
-                      <th className="px-4 py-3.5 text-sm font-bold">Designation</th>
-                      <th className="px-4 py-3.5 text-center text-sm font-bold">Default</th>
-                      <th className="px-4 py-3.5 text-center text-sm font-bold">Status</th>
-                      <th className="px-4 py-3.5 text-right text-sm font-bold">Actions</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-blue-100">
-                    {supplierDetail.contactPersons.map((contact) => (
-                      <tr key={contact.id} className="hover:bg-blue-50 transition-colors">
-                        <td className="px-4 py-4 text-base font-bold text-black">{contact.contactPersonName}</td>
-                        <td className="px-4 py-4 text-sm text-blue-800 space-y-1">
-                          {contact.telNo && <div>Tel: {contact.telNo}</div>}
-                          {contact.mobileNo && <div>Mob: {contact.mobileNo}</div>}
-                          {contact.faxNo && <div>Fax: {contact.faxNo}</div>}
-                          {!contact.telNo && !contact.mobileNo && !contact.faxNo && <span className="text-blue-400">—</span>}
-                        </td>
-                        <td className="px-4 py-4 text-sm text-blue-850 truncate max-w-[180px]" title={contact.email || undefined}>
-                          {contact.email || "—"}
-                        </td>
-                        <td className="px-4 py-4 text-sm text-blue-800">{contact.designation || "—"}</td>
-                        <td className="px-4 py-4 text-center">
-                          {contact.isDefault ? (
-                            <span className="inline-flex items-center rounded-full bg-blue-50 px-2.5 py-1 text-xs font-bold text-blue-700 border border-blue-200">
-                              Default
-                            </span>
-                          ) : (
-                            <button
-                              onClick={() => handleSetContactDefault(contact.id)}
-                              className="text-xs font-bold text-blue-600 hover:text-blue-500 cursor-pointer"
-                            >
-                              Set Default
-                            </button>
-                          )}
-                        </td>
-                        <td className="px-4 py-4 text-center">
-                          <span className={`inline-flex items-center rounded-full px-2.5 py-1 text-xs font-bold border ${
-                            contact.status === "Active"
-                              ? "bg-blue-55/10 text-blue-700 border-blue-200"
-                              : "bg-blue-50 text-blue-650 border-blue-200"
-                          }`}>
-                            {contact.status}
-                          </span>
-                        </td>
-                        <td className="px-4 py-4 text-right">
-                          <div className="flex items-center justify-end gap-2">
-                            <button
-                              onClick={() => handleOpenEditContact(contact)}
-                              className="rounded-md border border-blue-200 bg-white hover:bg-blue-50 px-3 py-1.5 text-xs font-semibold text-blue-800 cursor-pointer"
-                            >
-                              Edit
-                            </button>
-                            <button
-                              onClick={() => handleToggleContactStatus(contact.id)}
-                              className={`rounded-md px-3 py-1.5 text-xs font-bold border cursor-pointer ${
-                                contact.status === "Active"
-                                  ? "bg-red-50 hover:bg-red-100 border-red-200 text-red-700"
-                                  : "bg-blue-50 hover:bg-blue-100 border-blue-200 text-blue-700"
-                              }`}
-                            >
-                              {contact.status === "Active" ? "Deact" : "Act"}
-                            </button>
-                            <button
-                              onClick={() => handleDeleteContact(contact.id)}
-                              className="rounded-md border border-red-200 bg-red-50 hover:bg-red-100 px-3 py-1.5 text-xs font-bold text-red-700 cursor-pointer"
-                            >
-                              Del
-                            </button>
-                          </div>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </div>
-        )}
-
-        {/* ADDRESSES TAB */}
-        {detailTab === "addresses" && (
-          <div className="flex-1 flex flex-col gap-6">
-            <div className="flex justify-between items-center shrink-0">
-              <h3 className="text-xl font-bold text-black uppercase tracking-wider">
-                Addresses List
-              </h3>
-              {!isAddressFormOpen && (
-                <button
-                  onClick={handleOpenAddAddress}
-                  className="rounded-lg glossy-button-blue px-5 py-2.5 text-sm font-bold text-white shadow-xs cursor-pointer"
-                >
-                  Add Address
-                </button>
-              )}
-            </div>
-
-            {isAddressFormOpen ? (
-              <form onSubmit={handleAddressSubmit} className="border-b border-blue-200 pb-6 mb-6 space-y-6 w-full">
-                <h4 className="text-base font-bold uppercase tracking-wider text-blue-700">
-                  {addressEditId ? "Edit Address Details" : "Add New Address"}
-                </h4>
-                {addressFormError && (
-                  <div className="rounded-md bg-red-50 border border-red-200 p-3 text-sm text-red-800">
-                    {addressFormError}
-                  </div>
-                )}
-                <div className="flex flex-col gap-2">
-                  <label className="text-sm font-bold text-blue-655">Address Details <span className="text-red-500">*</span></label>
-                  <textarea
-                    required
-                    rows={3}
-                    value={addressText}
-                    onChange={(e) => setAddressText(e.target.value)}
-                    className="rounded-lg glossy-input px-4 py-3 text-base resize-none w-full"
-                    placeholder="Enter full physical address..."
-                  />
-                </div>
-                {!addressEditId && (
-                  <div className="flex items-center gap-3 pt-2">
-                    <input
-                      type="checkbox"
-                      id="manageAddressDefault"
-                      checked={addressIsDefault}
-                      onChange={(e) => setAddressIsDefault(e.target.checked)}
-                      className="h-5 w-5 rounded border-blue-300 text-blue-600 cursor-pointer"
-                    />
-                    <label htmlFor="manageAddressDefault" className="text-sm font-semibold text-blue-700 cursor-pointer select-none">
-                      Set as Default Address
-                    </label>
-                  </div>
-                )}
-                <div className="flex items-center gap-3 justify-end pt-2">
-                  <button
-                    type="button"
-                    onClick={() => setIsAddressFormOpen(false)}
-                    className="rounded-lg glossy-button-white px-5 py-2.5 text-sm font-semibold cursor-pointer"
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    type="submit"
-                    disabled={isPending}
-                    className="rounded-lg glossy-button-blue px-5 py-2.5 text-sm font-bold text-white cursor-pointer"
-                  >
-                    Save Address
-                  </button>
-                </div>
-              </form>
-            ) : supplierDetail.addresses.length === 0 ? (
-              <div className="flex-1 flex flex-col items-center justify-center text-center p-8 border border-dashed border-blue-200 rounded-lg">
-                <p className="text-base font-semibold text-blue-800">No addresses defined</p>
-                <p className="text-sm text-blue-550 mt-1">Click Add Address to define supplier shipping/billing locations.</p>
-              </div>
-            ) : (
-              <div className="flex-1 overflow-x-auto">
-                <table className="w-full text-left border-collapse">
-                  <thead>
-                    <tr className="border-b border-blue-200 bg-blue-50 font-bold text-blue-700 sticky top-0">
-                      <th className="px-4 py-3.5 text-sm font-bold">Address</th>
-                      <th className="px-4 py-3.5 text-center text-sm font-bold">Default</th>
-                      <th className="px-4 py-3.5 text-center text-sm font-bold">Status</th>
-                      <th className="px-4 py-3.5 text-right text-sm font-bold">Actions</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-blue-100">
-                    {supplierDetail.addresses.map((addr) => (
-                      <tr key={addr.id} className="hover:bg-blue-50 transition-colors">
-                        <td className="px-4 py-4 text-base text-blue-850 whitespace-pre-wrap max-w-lg">
-                          {addr.address}
-                        </td>
-                        <td className="px-4 py-4 text-center">
-                          {addr.isDefault ? (
-                            <span className="inline-flex items-center rounded-full bg-blue-50 px-2.5 py-1 text-xs font-bold text-blue-700 border border-blue-200">
-                              Default
-                            </span>
-                          ) : (
-                            <button
-                              onClick={() => handleSetAddressDefault(addr.id)}
-                              className="text-xs font-bold text-blue-600 hover:text-blue-500 cursor-pointer"
-                            >
-                              Set Default
-                            </button>
-                          )}
-                        </td>
-                        <td className="px-4 py-4 text-center">
-                          <span className={`inline-flex items-center rounded-full px-2.5 py-1 text-xs font-bold border ${
-                            addr.status === "Active"
-                              ? "bg-blue-55/10 text-blue-700 border-blue-200"
-                              : "bg-blue-50 text-blue-650 border-blue-200"
-                          }`}>
-                            {addr.status}
-                          </span>
-                        </td>
-                        <td className="px-4 py-4 text-right">
-                          <div className="flex items-center justify-end gap-2">
-                            <button
-                              onClick={() => handleOpenEditAddress(addr)}
-                              className="rounded-md border border-blue-200 bg-white hover:bg-blue-55 px-3 py-1.5 text-xs font-semibold text-blue-800 cursor-pointer"
-                            >
-                              Edit
-                            </button>
-                            <button
-                              onClick={() => handleToggleAddressStatus(addr.id)}
-                              className={`rounded-md px-3 py-1.5 text-xs font-bold border cursor-pointer ${
-                                addr.status === "Active"
-                                  ? "bg-red-50 hover:bg-red-100 border-red-200 text-red-700"
-                                  : "bg-blue-50 hover:bg-blue-100 border-blue-200 text-blue-700"
-                              }`}
-                            >
-                              {addr.status === "Active" ? "Deact" : "Act"}
-                            </button>
-                            <button
-                              onClick={() => handleDeleteAddress(addr.id)}
-                              className="rounded-md border border-red-200 bg-red-50 hover:bg-red-100 px-3 py-1.5 text-xs font-bold text-red-700 cursor-pointer"
-                            >
-                              Del
-                            </button>
-                          </div>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </div>
-        )}
+          <AddressesCard
+            addresses={detail.addresses}
+            busy={isPending}
+            onSave={saveAddress}
+            onToggle={(id) => run(() => toggleAddressStatus(id), "Failed to toggle status.")}
+            onSetDefault={(id) => run(() => setAddressDefault(id, supplierId), "Failed to set default address.")}
+            onRemove={async (id) => {
+              if (await customConfirm("Void this address? Voided records are retained for audit."))
+                run(() => deleteAddress(id), "Failed to void address.");
+            }}
+            removeLabel="Void"
+            emptyHint="Add a billing or shipping address for this supplier."
+          />
+        </div>
       </div>
     </div>
   );

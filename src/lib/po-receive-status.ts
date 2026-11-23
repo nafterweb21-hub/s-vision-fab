@@ -156,19 +156,58 @@ export async function assertWithinOpenQty(
   }
 }
 
-/** Re-derives and stores the PO's Receive Status from submitted GRs / returns. */
+/**
+ * PO-Subcon lines: received = Σ Submitted SRT returnedQty on the line's non-Void
+ * SRFs. Subcon has no goods-return step, so `returned` is always 0.
+ */
+async function subconLineReceipts(tx: Tx, purchaseOrderId: string): Promise<PoLineReceipt[]> {
+  const lines = await tx.purchaseOrderItem.findMany({
+    where: { purchaseOrderId },
+    select: {
+      id: true,
+      description: true,
+      quantity: true,
+      subconRequestForms: {
+        where: { status: { not: "Void" } },
+        select: {
+          subconReturnTrackings: { where: { status: "Submitted" }, select: { returnedQty: true } },
+        },
+      },
+    },
+  });
+  return lines.map((line) => {
+    let received = 0;
+    for (const srf of line.subconRequestForms) {
+      for (const srt of srf.subconReturnTrackings) received += Number(srt.returnedQty || 0);
+    }
+    return {
+      purchaseOrderItemId: line.id,
+      label: line.description || line.id,
+      ordered: Number(line.quantity || 0),
+      received,
+      returned: 0,
+    };
+  });
+}
+
+/**
+ * Re-derives and stores the PO's Receive Status: from submitted GRs / goods
+ * returns for material POs, from submitted Subcon Return Trackings for PO-Subcon.
+ */
 export async function recomputePoReceiveStatus(tx: Tx, purchaseOrderId: string | null | undefined) {
   if (!purchaseOrderId) return;
   const po = await tx.purchaseOrder.findUnique({
     where: { id: purchaseOrderId },
     select: { status: true, receiveStatus: true, type: true },
   });
-  // Subcon POs are received through Subcon Return Tracking, which owns their status.
-  if (!po || po.type === "SUBCON") return;
+  if (!po) return;
 
-  const receipts = [...(await lineReceipts(tx, purchaseOrderId, ["Submitted"])).values()].filter(
-    (l) => l.ordered > 0,
-  );
+  // Subcon POs are received through Subcon Return Tracking, not Goods Receive.
+  const receipts = (
+    po.type === "SUBCON"
+      ? await subconLineReceipts(tx, purchaseOrderId)
+      : [...(await lineReceipts(tx, purchaseOrderId, ["Submitted"])).values()]
+  ).filter((l) => l.ordered > 0);
 
   let status: string;
   const anyReceived = receipts.some((l) => l.received - l.returned > EPS);

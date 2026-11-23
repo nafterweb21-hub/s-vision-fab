@@ -3,6 +3,7 @@ import { SearchableSelect } from "@/components/SearchableSelect";
 import React, { useState, useEffect, useTransition } from "react";
 import { useRouter, useParams } from "next/navigation";
 import Link from "next/link";
+import { MaterialImageField } from "../../MaterialImageField";
 import {
 getMaterialCategories,
   updateMaterialProfile,
@@ -28,6 +29,7 @@ export default function EditMaterialPage() {
   const [editSize, setEditSize] = useState("");
   const [editCategoryId, setEditCategoryId] = useState("");
   const [editRemark, setEditRemark] = useState("");
+  const [editImageUrl, setEditImageUrl] = useState("");
   const [description, setDescription] = useState("");
   const [partNo, setPartNo] = useState<string | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
@@ -52,6 +54,7 @@ export default function EditMaterialPage() {
           setEditSize(material.size || "");
           setEditCategoryId(material.categoryId);
           setEditRemark(material.remark || "");
+          setEditImageUrl(material.imageUrl || "");
           setDescription(material.description);
           setPartNo(material.partNo);
         } else {
@@ -80,6 +83,7 @@ export default function EditMaterialPage() {
         size: editSize.trim() || undefined,
         categoryId: editCategoryId,
         remark: editRemark.trim() || undefined,
+        imageUrl: editImageUrl || null,
       });
 
       if (res.success) {
@@ -205,7 +209,7 @@ export default function EditMaterialPage() {
             />
           </div>
 
-
+          <MaterialImageField value={editImageUrl} onChange={setEditImageUrl} />
 
           {/* Form Buttons */}
           <div className="flex items-center justify-end gap-4 border-t border-blue-200 pt-6 mt-8">

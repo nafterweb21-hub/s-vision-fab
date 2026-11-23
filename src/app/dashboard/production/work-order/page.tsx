@@ -23,6 +23,12 @@ export default async function WorkOrdersPage() {
     // Bypass role filtering for management/admin roles so they can see all work orders
     const bypassRoles = ["Admin", "VIEWER", "Production Manager", "QC", "QC Manager"];
     const shouldFilterByRole = userRole && !bypassRoles.some((r) => r.toLowerCase() === userRole.toLowerCase());
+    // Processes are mapped to designations (Process Designation Mapping), so a filtered user sees
+    // the work orders that have a process their own designation may run.
+    const userDesignation =
+      shouldFilterByRole && userEmployeeId
+        ? (await prisma.employee.findUnique({ where: { id: userEmployeeId }, select: { designation: true } }))?.designation?.trim() ?? ""
+        : "";
 
     try {
       workOrders = await prisma.workOrder.findMany({
@@ -34,7 +40,7 @@ export default async function WorkOrdersPage() {
                 routingProcesses: {
                   some: {
                     routingProcess: {
-                      allowedRoles: { some: { name: userRole } }
+                      allowedDesignations: { some: { designation: { equals: userDesignation, mode: "insensitive" } } }
                     },
                     ...(userEmployeeId ? { assignedEmployeeId: userEmployeeId } : {})
                   }
@@ -52,7 +58,10 @@ export default async function WorkOrdersPage() {
               routingProcesses: {
                 select: {
                   sn: true,
+                  sequence: true,
                   status: true,
+                  routingProcess: { select: { routingProcess: true } },
+                  mainProcess: { select: { process: true } },
                   productionTimesheets: {
                     select: {
                       completedQty: true,
@@ -110,8 +119,19 @@ export default async function WorkOrdersPage() {
         }
       }
 
+      // Routing steps across all items, in run order, for the list's Routing column.
+      const routing = (wo.inProcesses ?? [])
+        .flatMap((ip: any) => ip.routingProcesses ?? [])
+        .sort((a: any, b: any) => (a.sequence ?? 0) - (b.sequence ?? 0) || (parseInt(a.sn, 10) || 0) - (parseInt(b.sn, 10) || 0))
+        .map((rp: any) => ({
+          sn: String(rp.sn ?? ""),
+          name: rp.routingProcess?.routingProcess || rp.mainProcess?.process || `Step ${rp.sn}`,
+          status: rp.status || "New",
+        }));
+
       return {
         workOrderNo: wo.workOrderNo,
+        routing,
         date: wo.date ? new Date(wo.date).toISOString() : null,
         customerName: wo.customer?.customerName || wo.CustomerProfile?.customerName || "-",
         jobDescription: wo.jobDescription || "-",

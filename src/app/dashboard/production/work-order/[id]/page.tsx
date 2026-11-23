@@ -1,3 +1,4 @@
+import { decodeRouteParam } from "@/lib/work-order-url";
 import { prisma } from "@/lib/prisma";
 import { notFound } from "next/navigation";
 import { Printer, ShieldCheck, RotateCcw } from "lucide-react";
@@ -10,7 +11,8 @@ import DeliveryLabelModal from "./DeliveryLabelModal";
 const QC_TONE: Record<string, Tone> = { Approved: "emerald", Rejected: "rose" };
 
 export default async function WorkOrderDetailPage({ params }: { params: Promise<{ id: string }> }) {
-  const { id } = await params;
+  const { id: rawId } = await params;
+  const id = decodeRouteParam(rawId);
 
   const workOrder = await prisma.workOrder.findUnique({
     where: { workOrderNo: id },

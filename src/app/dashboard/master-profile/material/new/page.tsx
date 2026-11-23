@@ -8,6 +8,7 @@ import {
   createMaterialCategory,
 } from "../actions";
 import Link from "next/link";
+import { MaterialImageField } from "../MaterialImageField";
 interface MaterialCategory {
   id: string;
   name: string;
@@ -27,6 +28,7 @@ export default function CreateMaterialPage() {
   const [newSize, setNewSize] = useState("");
   const [newCategoryId, setNewCategoryId] = useState("");
   const [newRemark, setNewRemark] = useState("");
+  const [newImageUrl, setNewImageUrl] = useState("");
   const [formError, setFormError] = useState<string | null>(null);
 
   // Category Form States
@@ -62,6 +64,7 @@ export default function CreateMaterialPage() {
         size: newSize.trim() || undefined,
         categoryId: newCategoryId,
         remark: newRemark.trim() || undefined,
+        imageUrl: newImageUrl || null,
       });
 
       if (res.success) {
@@ -241,6 +244,8 @@ export default function CreateMaterialPage() {
               className="rounded-lg border border-blue-300 bg-white px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-cyan-500 resize-none "
             />
           </div>
+
+          <MaterialImageField value={newImageUrl} onChange={setNewImageUrl} />
 
 
 

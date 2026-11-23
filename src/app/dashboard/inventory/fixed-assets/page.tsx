@@ -5,22 +5,38 @@ import { toast as hotToast } from "react-hot-toast";
 
 import { useEffect, useState, useMemo } from "react";
 import {
-  Search,
-  Plus,
-  Power,
-  Loader2,
-  Check,
   AlertCircle,
-  X,
-  ChevronLeft,
-  ChevronRight,
-  ArrowUpDown,
   Armchair,
   ArrowLeft,
+  ArrowUpDown,
+  Check,
+  ChevronLeft,
+  ChevronRight,
   Edit2,
+  Eye,
+  Loader2,
+  MapPin,
+  Plus,
+  Power,
+  Receipt,
+  Search,
+  SearchX,
   Trash2,
 } from "lucide-react";
 import Link from "next/link";
+import {
+  Card,
+  EmptyState,
+  Field,
+  Segmented,
+  StatusBadge,
+  TONES,
+  buttonClass,
+  inputClass,
+  selectTriggerClass,
+  type Tone,
+} from "@/components/form-ui";
+import { ErrorBlock, LoadingBlock } from "@/components/purchasing/DocListParts";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -67,7 +83,7 @@ type ViewMode = "list" | "add" | "edit" | "view";
 
 // ─── Constants ────────────────────────────────────────────────────────────────
 
-const PAGE_SIZE = 10;
+const PAGE_SIZE = 20;
 
 /** Assets are retired rather than deactivated, so the vocabulary is richer than Active/Inactive. */
 const ASSET_STATUSES: AssetStatus[] = ["Active", "Under Maintenance", "Disposed", "Inactive"];
@@ -82,12 +98,14 @@ const SORT_OPTIONS: { value: SortKey; label: string }[] = [
 
 const EMPTY_LOOKUPS: Lookups = { departments: [], employees: [] };
 
-const STATUS_STYLES: Record<AssetStatus, { badge: string; dot: string }> = {
-  "Active":            { badge: "bg-emerald-50 text-emerald-700 border border-emerald-200/60", dot: "bg-emerald-500" },
-  "Under Maintenance": { badge: "bg-amber-50 text-amber-700 border border-amber-200/60",       dot: "bg-amber-500" },
-  "Disposed":          { badge: "bg-rose-50 text-rose-700 border border-rose-200/60",          dot: "bg-rose-500" },
-  "Inactive":          { badge: "bg-blue-100 text-blue-600 border border-blue-200",            dot: "bg-blue-400" },
+const STATUS_TONE: Record<AssetStatus, Tone> = {
+  "Active":            "emerald",
+  "Under Maintenance": "amber",
+  "Disposed":          "rose",
+  "Inactive":          "slate",
 };
+
+const statusLabel = (s: AssetStatus) => (s === "Inactive" ? "Deactive" : s);
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -145,14 +163,12 @@ export default function FixedAssetsPage() {
   // ─────────────────────────────────────────────────────────────────────────────
 
   const fetchItems = async () => {
-    setLoading(true);
-    setErrorMsg("");
     try {
-      const res = await fetch(`/api/inventory/fixed-assets?search=${encodeURIComponent(search)}`);
+      const res = await fetch("/api/inventory/fixed-assets");
       if (!res.ok) throw new Error("Failed to load fixed asset records");
       const data: FixedAssetItem[] = await res.json();
       setItems(data);
-      setPage(1);
+      setErrorMsg("");
     } catch (e: unknown) {
       setErrorMsg(e instanceof Error ? e.message : "Failed to load fixed asset records");
     } finally {
@@ -173,8 +189,7 @@ export default function FixedAssetsPage() {
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect
     fetchItems();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [search]);
+  }, []);
 
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect
@@ -191,10 +206,28 @@ export default function FixedAssetsPage() {
     [items]
   );
 
+  /** Search and category narrow the list; the status tiles count within that. */
+  const searched = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return items.filter(
+      (i) =>
+        (categoryFilter === "All" || i.assetCategory === categoryFilter) &&
+        (!q ||
+          [i.assetCode, i.assetName, i.assetCategory, i.brand, i.model, i.serialNumber, i.location, i.departmentName, i.assignedToName].some((v) =>
+            v?.toLowerCase().includes(q)
+          ))
+    );
+  }, [items, search, categoryFilter]);
+
+  const statusCounts = useMemo(() => {
+    const c: Record<StatusFilter, number> = { All: searched.length, Active: 0, "Under Maintenance": 0, Disposed: 0, Inactive: 0 };
+    for (const i of searched) c[i.status] = (c[i.status] ?? 0) + 1;
+    return c;
+  }, [searched]);
+
   const filtered = useMemo(() => {
-    let list = [...items];
+    let list = [...searched];
     if (statusFilter !== "All") list = list.filter((i) => i.status === statusFilter);
-    if (categoryFilter !== "All") list = list.filter((i) => i.assetCategory === categoryFilter);
     list.sort((a, b) => {
       switch (sortKey) {
         case "assetCode_asc":     return a.assetCode.localeCompare(b.assetCode);
@@ -205,7 +238,7 @@ export default function FixedAssetsPage() {
       }
     });
     return list;
-  }, [items, statusFilter, categoryFilter, sortKey]);
+  }, [searched, statusFilter, sortKey]);
 
   const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
   const pageItems  = filtered.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
@@ -358,105 +391,74 @@ export default function FixedAssetsPage() {
   const isForm = viewMode === "add" || viewMode === "edit";
   const isView = viewMode === "view";
 
-  const pageHeader = (
-    <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4 pb-6 border-b border-blue-200 ">
-      <div>
-        {/* Breadcrumb */}
-        <div className="flex items-center gap-2 text-xs text-blue-400 font-semibold tracking-wider uppercase mb-1">
-          <Link href="/dashboard" className="hover:text-blue-600">Dashboard</Link>
-          <span>/</span>
-          <Link href="/dashboard/inventory" className="hover:text-blue-600">Inventory</Link>
-          <span>/</span>
-          {isForm || isView ? (
-            <>
-              <button onClick={goList} className="hover:text-blue-600">Fixed Assets</button>
-              <span>/</span>
-              <span className="text-blue-500">
-                {viewMode === "add" ? "Add Fixed Asset" : viewMode === "edit" ? "Edit Fixed Asset" : "View Fixed Asset"}
-              </span>
-            </>
-          ) : (
-            <span className="text-blue-500">Fixed Assets</span>
-          )}
-        </div>
+  const title =
+    viewMode === "add" ? "Add Fixed Asset" : viewMode === "edit" ? "Edit Fixed Asset" : viewMode === "view" ? activeItem?.assetCode || "Fixed Asset" : "Fixed Assets";
 
-        {/* Title row */}
-        <div className="flex items-center gap-3">
-          <div className="p-2 rounded-lg bg-purple-500/10 text-purple-600">
-            <Armchair size={20} />
-          </div>
-          <div>
-            <h2 className="text-2xl font-bold tracking-tight text-blue-900">
-              {viewMode === "add" ? "Add Fixed Asset" : viewMode === "edit" ? "Edit Fixed Asset" : "Fixed Assets"}
-            </h2>
-            <p className="text-sm text-blue-500 mt-0.5">
-              {isForm
-                ? "Fill in the details below and click Save."
-                : "Track company assets, their custodians, and their locations."}
-            </p>
-          </div>
+  const pageHeader = (
+    <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+      <div className="flex min-w-0 items-center gap-3">
+        <span className={`hidden h-10 w-10 shrink-0 items-center justify-center rounded-xl ring-1 ring-inset sm:inline-flex ${TONES.violet.tile}`}>
+          <Armchair size={18} />
+        </span>
+        <div className="min-w-0">
+          <nav className="mb-0.5 flex items-center gap-1 text-[11px] text-slate-400">
+            <Link href="/dashboard" className="hover:text-slate-600">Dashboard</Link>
+            <span>/</span>
+            <Link href="/dashboard/inventory" className="hover:text-slate-600">Inventory</Link>
+            <span>/</span>
+            {isForm || isView ? (
+              <>
+                <button type="button" onClick={goList} className="hover:text-slate-600">Fixed Assets</button>
+                <span>/</span>
+                <span className="text-slate-500">{viewMode === "add" ? "New" : viewMode === "edit" ? "Edit" : "View"}</span>
+              </>
+            ) : (
+              <span className="text-slate-500">Fixed Assets</span>
+            )}
+          </nav>
+          <h1 className="truncate text-lg font-semibold leading-tight text-slate-900">{title}</h1>
+          <p className="text-xs text-slate-500">
+            {isForm ? "Fill in the details below and save." : isView ? activeItem?.assetName : "Track company assets, their custodians, and their locations."}
+          </p>
         </div>
       </div>
 
-      {/* Right-side action */}
-      {viewMode === "list" && (
-        <button
-          id="btn-add-fixed-asset"
-          onClick={goAdd}
-          className="inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-semibold text-white bg-gradient-to-r from-purple-600 to-fuchsia-600 hover:from-purple-500 hover:to-fuchsia-500 rounded-lg shadow-md shadow-purple-500/20 active:scale-95 transition-all duration-200 shrink-0"
-        >
-          <Plus size={16} /> Add Fixed Asset
+      {viewMode === "list" ? (
+        <button id="btn-add-fixed-asset" type="button" onClick={goAdd} className={buttonClass("primary", "md")}>
+          <Plus size={14} /> Add Fixed Asset
         </button>
-      )}
-
-      {(isForm || isView) && (
-        <button
-          onClick={goList}
-          className="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-semibold text-blue-600 bg-white border border-blue-200 rounded-lg hover:bg-blue-100 transition-colors shrink-0"
-        >
-          <ArrowLeft size={16} /> Back to List
+      ) : (
+        <button type="button" onClick={goList} className={buttonClass("secondary", "md")}>
+          <ArrowLeft size={14} /> Back to list
         </button>
       )}
     </div>
   );
 
-  const inputClass =
-    "w-full px-3 py-2.5 text-sm bg-blue-50 border border-blue-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-purple-500/20 focus:border-purple-500 disabled:opacity-60 disabled:cursor-not-allowed transition-colors";
-  const labelClass = "text-xs font-semibold uppercase tracking-wider text-blue-500 flex items-center gap-1";
-  const optionalTag = <span className="ml-1.5 text-[10px] font-normal normal-case text-blue-400">(optional)</span>;
+  const selectClass = `${selectTriggerClass} w-full`;
+  const optional = <span className="ml-1 font-normal text-slate-400">(optional)</span>;
 
   // ─────────────────────────────────────────────────────────────────────────────
   // Render — Add / Edit form (inline, no popup)
   // ─────────────────────────────────────────────────────────────────────────────
 
   if (isForm) {
+    const isEdit = viewMode === "edit";
     return (
-      <div className="p-6 lg:p-8 space-y-6">
+      <div className="space-y-4 p-4 sm:p-6">
         {pageHeader}
 
-        <div className="bg-white border border-blue-200 rounded-xl shadow-sm overflow-hidden">
-          {/* Form header bar */}
-          <div className="px-6 py-4 border-b border-blue-100 bg-blue-50/60 flex items-center gap-3">
-            <div className="p-1.5 rounded-lg bg-purple-500/10 text-purple-600">
-              <Armchair size={15} />
+        <form id="fixed-asset-form" onSubmit={handleSubmit} className="space-y-4">
+          {formError && (
+            <div className="flex items-center gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-[13px] font-medium text-rose-700">
+              <AlertCircle size={14} />
+              <span>{formError}</span>
             </div>
-            <span className="font-semibold text-sm text-blue-700">Fixed Asset Information</span>
-          </div>
+          )}
 
-          <form id="fixed-asset-form" onSubmit={handleSubmit} className="p-6 space-y-6">
-            {formError && (
-              <div className="p-3 bg-rose-50 text-rose-700 text-sm font-medium rounded-lg flex items-center gap-2 border border-rose-200">
-                <AlertCircle size={15} />
-                <span>{formError}</span>
-              </div>
-            )}
-
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-              {/* Asset Code */}
-              <div className="space-y-2">
-                <label className={labelClass}>
-                  Asset Code <span className="text-rose-500">*</span>
-                </label>
+          <Card icon={Armchair} tone="violet" title="Asset" description="Identification and make of the asset.">
+            <div className="grid grid-cols-1 gap-x-4 gap-y-3 sm:grid-cols-2 lg:grid-cols-3">
+              <Field label="Asset Code" required htmlFor="fixed-asset-code-input">
                 <input
                   id="fixed-asset-code-input"
                   type="text"
@@ -464,15 +466,10 @@ export default function FixedAssetsPage() {
                   value={formCode}
                   onChange={(e) => setFormCode(e.target.value)}
                   placeholder="e.g. FA-0001"
-                  className={inputClass}
+                  className={`${inputClass} font-mono`}
                 />
-              </div>
-
-              {/* Asset Name */}
-              <div className="space-y-2">
-                <label className={labelClass}>
-                  Asset Name <span className="text-rose-500">*</span>
-                </label>
+              </Field>
+              <Field label="Asset Name" required htmlFor="fixed-asset-name-input">
                 <input
                   id="fixed-asset-name-input"
                   type="text"
@@ -482,13 +479,8 @@ export default function FixedAssetsPage() {
                   placeholder="e.g. Overhead Crane"
                   className={inputClass}
                 />
-              </div>
-
-              {/* Asset Category */}
-              <div className="space-y-2">
-                <label className={labelClass}>
-                  Asset Category <span className="text-rose-500">*</span>
-                </label>
+              </Field>
+              <Field label="Asset Category" required htmlFor="fixed-asset-category-input" help={categoryOptions.length ? "Pick an existing category or type a new one." : undefined}>
                 <input
                   id="fixed-asset-category-input"
                   type="text"
@@ -504,11 +496,8 @@ export default function FixedAssetsPage() {
                     <option key={c} value={c} />
                   ))}
                 </datalist>
-              </div>
-
-              {/* Brand */}
-              <div className="space-y-2">
-                <label className={labelClass}>Brand{optionalTag}</label>
+              </Field>
+              <Field label={<>Brand{optional}</>} htmlFor="fixed-asset-brand-input">
                 <input
                   id="fixed-asset-brand-input"
                   type="text"
@@ -517,11 +506,8 @@ export default function FixedAssetsPage() {
                   placeholder="e.g. Demag"
                   className={inputClass}
                 />
-              </div>
-
-              {/* Model */}
-              <div className="space-y-2">
-                <label className={labelClass}>Model{optionalTag}</label>
+              </Field>
+              <Field label={<>Model{optional}</>} htmlFor="fixed-asset-model-input">
                 <input
                   id="fixed-asset-model-input"
                   type="text"
@@ -530,24 +516,23 @@ export default function FixedAssetsPage() {
                   placeholder="e.g. DR-5T"
                   className={inputClass}
                 />
-              </div>
-
-              {/* Serial Number */}
-              <div className="space-y-2">
-                <label className={labelClass}>Serial Number{optionalTag}</label>
+              </Field>
+              <Field label={<>Serial Number{optional}</>} htmlFor="fixed-asset-serial-number-input">
                 <input
                   id="fixed-asset-serial-number-input"
                   type="text"
                   value={formSerialNumber}
                   onChange={(e) => setFormSerialNumber(e.target.value)}
                   placeholder="e.g. SN-99213"
-                  className={inputClass}
+                  className={`${inputClass} font-mono`}
                 />
-              </div>
+              </Field>
+            </div>
+          </Card>
 
-              {/* Purchase Date */}
-              <div className="space-y-2">
-                <label className={labelClass}>Purchase Date{optionalTag}</label>
+          <Card icon={Receipt} tone="indigo" title="Purchase">
+            <div className="grid grid-cols-1 gap-x-4 gap-y-3 sm:grid-cols-2 lg:grid-cols-3">
+              <Field label={<>Purchase Date{optional}</>} htmlFor="fixed-asset-purchase-date-input">
                 <input
                   id="fixed-asset-purchase-date-input"
                   type="date"
@@ -555,11 +540,8 @@ export default function FixedAssetsPage() {
                   onChange={(e) => setFormPurchaseDate(e.target.value)}
                   className={inputClass}
                 />
-              </div>
-
-              {/* Purchase Cost */}
-              <div className="space-y-2">
-                <label className={labelClass}>Purchase Cost</label>
+              </Field>
+              <Field label="Purchase Cost" htmlFor="fixed-asset-purchase-cost-input">
                 <input
                   id="fixed-asset-purchase-cost-input"
                   type="number"
@@ -567,45 +549,41 @@ export default function FixedAssetsPage() {
                   min="0"
                   value={formPurchaseCost}
                   onChange={(e) => setFormPurchaseCost(e.target.value)}
-                  className={inputClass}
+                  className={`${inputClass} text-right tabular-nums`}
                 />
-              </div>
+              </Field>
+            </div>
+          </Card>
 
-              {/* Department */}
-              <div className="space-y-2">
-                <label className={labelClass}>Department{optionalTag}</label>
+          <Card icon={MapPin} tone="slate" title="Custody & status" description="Who holds the asset, where it sits, and its condition.">
+            <div className="grid grid-cols-1 gap-x-4 gap-y-3 sm:grid-cols-2 lg:grid-cols-3">
+              <Field label={<>Department{optional}</>} htmlFor="fixed-asset-department-input">
                 <SearchableSelect
                   id="fixed-asset-department-input"
                   value={formDepartmentId}
                   onChange={(e) => setFormDepartmentId(e.target.value)}
-                  className={inputClass}
+                  className={selectClass}
                 >
                   <option value="">Select department...</option>
                   {lookups.departments.map((o) => (
                     <option key={o.id} value={o.id}>{o.label}</option>
                   ))}
                 </SearchableSelect>
-              </div>
-
-              {/* Assigned To */}
-              <div className="space-y-2">
-                <label className={labelClass}>Assigned To{optionalTag}</label>
+              </Field>
+              <Field label={<>Assigned To{optional}</>} htmlFor="fixed-asset-assigned-to-input">
                 <SearchableSelect
                   id="fixed-asset-assigned-to-input"
                   value={formAssignedToId}
                   onChange={(e) => setFormAssignedToId(e.target.value)}
-                  className={inputClass}
+                  className={selectClass}
                 >
                   <option value="">Select employee...</option>
                   {lookups.employees.map((o) => (
                     <option key={o.id} value={o.id}>{o.label}</option>
                   ))}
                 </SearchableSelect>
-              </div>
-
-              {/* Location */}
-              <div className="space-y-2">
-                <label className={labelClass}>Location{optionalTag}</label>
+              </Field>
+              <Field label={<>Location{optional}</>} htmlFor="fixed-asset-location-input">
                 <input
                   id="fixed-asset-location-input"
                   type="text"
@@ -614,48 +592,36 @@ export default function FixedAssetsPage() {
                   placeholder="e.g. Workshop Bay 2"
                   className={inputClass}
                 />
-              </div>
-
-              {/* Status */}
-              <div className="space-y-2">
-                <label className={labelClass}>Status</label>
-                <SearchableSelect
-                  id="fixed-asset-status-input"
+              </Field>
+              <Field label="Status" className="sm:col-span-2 lg:col-span-3">
+                <Segmented<AssetStatus>
+                  ariaLabel="Status"
+                  size="md"
                   value={formStatus}
-                  onChange={(e) => setFormStatus(e.target.value as AssetStatus)}
-                  className={inputClass}
-                >
-                  {ASSET_STATUSES.map((s) => (
-                    <option key={s} value={s}>{s === "Inactive" ? "Deactive" : s}</option>
-                  ))}
-                </SearchableSelect>
-              </div>
+                  onChange={setFormStatus}
+                  options={ASSET_STATUSES.map((s) => ({ value: s, label: statusLabel(s) }))}
+                />
+              </Field>
             </div>
+          </Card>
 
-            {/* Form action buttons */}
-            <div className="flex items-center justify-end gap-3 pt-2 border-t border-blue-100">
-              <button
-                type="button"
-                onClick={goList}
-                className="px-5 py-2.5 text-sm font-semibold text-blue-600 bg-white border border-blue-200 rounded-lg hover:bg-blue-100 transition-colors"
-              >
-                Cancel
-              </button>
-              <button
-                type="submit"
-                form="fixed-asset-form"
-                disabled={submitting}
-                className="px-6 py-2.5 text-sm font-semibold text-white bg-gradient-to-r from-purple-600 to-fuchsia-600 hover:from-purple-500 hover:to-fuchsia-500 rounded-lg shadow-md shadow-purple-500/20 active:scale-95 transition-all duration-200 disabled:opacity-50 disabled:cursor-not-allowed inline-flex items-center gap-2"
-              >
-                {submitting ? (
-                  <><Loader2 size={14} className="animate-spin" /> Saving...</>
-                ) : (
-                  <><Check size={14} /> {viewMode === "edit" ? "Update Fixed Asset" : "Save Fixed Asset"}</>
-                )}
-              </button>
-            </div>
-          </form>
-        </div>
+          <div className="sticky bottom-2 z-10 flex items-center justify-end gap-2 rounded-xl border border-slate-200 bg-white/95 px-4 py-2.5 shadow-[0_4px_16px_rgba(15,23,42,0.08)] backdrop-blur">
+            <button type="button" onClick={goList} className={buttonClass("secondary", "md")}>
+              Cancel
+            </button>
+            <button type="submit" form="fixed-asset-form" disabled={submitting} className={buttonClass("primary", "md")}>
+              {submitting ? (
+                <>
+                  <Loader2 size={13} className="animate-spin" /> Saving...
+                </>
+              ) : (
+                <>
+                  <Check size={13} /> {isEdit ? "Update Fixed Asset" : "Save Fixed Asset"}
+                </>
+              )}
+            </button>
+          </div>
+        </form>
       </div>
     );
   }
@@ -665,70 +631,66 @@ export default function FixedAssetsPage() {
   // ─────────────────────────────────────────────────────────────────────────────
 
   if (isView && activeItem) {
+    const sections: { title: string; icon: typeof Armchair; tone: Tone; rows: { label: string; value: React.ReactNode }[] }[] = [
+      {
+        title: "Asset",
+        icon: Armchair,
+        tone: "violet",
+        rows: [
+          { label: "Asset Code", value: <span className="font-mono">{activeItem.assetCode}</span> },
+          { label: "Asset Name", value: activeItem.assetName },
+          { label: "Category", value: activeItem.assetCategory || "—" },
+          { label: "Brand", value: activeItem.brand || "—" },
+          { label: "Model", value: activeItem.model || "—" },
+          { label: "Serial Number", value: activeItem.serialNumber ? <span className="font-mono">{activeItem.serialNumber}</span> : "—" },
+        ],
+      },
+      {
+        title: "Purchase & custody",
+        icon: MapPin,
+        tone: "slate",
+        rows: [
+          { label: "Purchase Date", value: activeItem.purchaseDate ? formatDate(activeItem.purchaseDate) : "—" },
+          { label: "Purchase Cost", value: <span className="tabular-nums">{fmtMoney(activeItem.purchaseCost)}</span> },
+          { label: "Department", value: activeItem.departmentName || "—" },
+          { label: "Assigned To", value: activeItem.assignedToName || "—" },
+          { label: "Location", value: activeItem.location || "—" },
+          { label: "Created / Updated", value: `${formatDate(activeItem.createdAt)} · ${formatDate(activeItem.updatedAt)}` },
+        ],
+      },
+    ];
+
     return (
-      <div className="p-6 lg:p-8 space-y-6">
+      <div className="space-y-4 p-4 sm:p-6">
         {pageHeader}
 
-        <div className="bg-white border border-blue-200 rounded-xl shadow-sm overflow-hidden">
-          {/* View header bar */}
-          <div className="px-6 py-4 border-b border-blue-100 bg-blue-50/60 flex items-center justify-between">
-            <div className="flex items-center gap-3">
-              <div className="w-9 h-9 rounded-xl bg-purple-500/10 text-purple-600 flex items-center justify-center">
-                <Armchair size={17} />
-              </div>
-              <div>
-                <p className="font-bold text-base text-blue-900">{activeItem.assetCode}</p>
-                <p className="text-xs text-blue-400">Fixed Asset Record — Read Only</p>
-              </div>
-            </div>
-            <span className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold ${STATUS_STYLES[activeItem.status].badge}`}>
-              <span className={`w-1.5 h-1.5 rounded-full ${STATUS_STYLES[activeItem.status].dot}`} />
-              {activeItem.status === "Inactive" ? "Deactive" : activeItem.status}
-            </span>
-          </div>
-
-          {/* Detail grid */}
-          <div className="p-6">
-            <dl className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
-              {[
-                { label: "Asset Code",     value: activeItem.assetCode },
-                { label: "Asset Name",     value: activeItem.assetName },
-                { label: "Asset Category", value: activeItem.assetCategory },
-                { label: "Brand",          value: activeItem.brand || "—" },
-                { label: "Model",          value: activeItem.model || "—" },
-                { label: "Serial Number",  value: activeItem.serialNumber || "—" },
-                { label: "Purchase Date",  value: activeItem.purchaseDate ? formatDate(activeItem.purchaseDate) : "—" },
-                { label: "Purchase Cost",  value: `$${activeItem.purchaseCost.toFixed(2)}` },
-                { label: "Department",     value: activeItem.departmentName || "—" },
-                { label: "Assigned To",    value: activeItem.assignedToName || "—" },
-                { label: "Location",       value: activeItem.location || "—" },
-                { label: "Status",         value: activeItem.status === "Inactive" ? "Deactive" : activeItem.status },
-                { label: "Created Date",   value: formatDate(activeItem.createdAt) },
-                { label: "Updated Date",   value: formatDate(activeItem.updatedAt) },
-              ].map(({ label, value }) => (
-                <div key={label} className="space-y-1">
-                  <dt className="text-[11px] font-bold uppercase tracking-wider text-blue-400">{label}</dt>
-                  <dd className="text-sm font-semibold text-blue-800">{value}</dd>
+        {sections.map((sec, i) => (
+          <Card
+            key={sec.title}
+            icon={sec.icon}
+            tone={sec.tone}
+            title={sec.title}
+            description={i === 0 ? "Read only" : undefined}
+            actions={i === 0 ? <StatusBadge status={statusLabel(activeItem.status)} tone={STATUS_TONE[activeItem.status]} /> : undefined}
+          >
+            <dl className="grid grid-cols-1 gap-x-6 gap-y-3 sm:grid-cols-2 lg:grid-cols-3">
+              {sec.rows.map(({ label, value }) => (
+                <div key={label} className="min-w-0">
+                  <dt className="text-[11px] font-medium text-slate-500">{label}</dt>
+                  <dd className="truncate text-[13px] font-medium text-slate-900">{value}</dd>
                 </div>
               ))}
             </dl>
-          </div>
+          </Card>
+        ))}
 
-          {/* View footer actions */}
-          <div className="px-6 pb-6 flex items-center gap-3">
-            <button
-              onClick={() => goEdit(activeItem)}
-              className="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-semibold text-white bg-gradient-to-r from-purple-600 to-fuchsia-600 hover:from-purple-500 hover:to-fuchsia-500 rounded-lg shadow-md shadow-purple-500/20 active:scale-95 transition-all duration-200"
-            >
-              <Edit2 size={14} /> Edit Fixed Asset
-            </button>
-            <button
-              onClick={goList}
-              className="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-semibold text-blue-600 bg-white border border-blue-200 rounded-lg hover:bg-blue-100 transition-colors"
-            >
-              <X size={14} /> Close
-            </button>
-          </div>
+        <div className="flex items-center gap-2">
+          <button type="button" onClick={() => goEdit(activeItem)} className={buttonClass("primary", "md")}>
+            <Edit2 size={13} /> Edit Fixed Asset
+          </button>
+          <button type="button" onClick={goList} className={buttonClass("secondary", "md")}>
+            Close
+          </button>
         </div>
       </div>
     );
@@ -738,257 +700,308 @@ export default function FixedAssetsPage() {
   // Render — List view
   // ─────────────────────────────────────────────────────────────────────────────
 
+  const hasFilters = search.trim() !== "" || statusFilter !== "All" || categoryFilter !== "All";
+  const clearFilters = () => {
+    setSearch("");
+    setStatusFilter("All");
+    setCategoryFilter("All");
+    setPage(1);
+  };
+  const STATUS_TILES: { key: StatusFilter; label: string; tone: Tone }[] = [
+    { key: "All", label: "All assets", tone: "indigo" },
+    ...ASSET_STATUSES.map((s) => ({ key: s, label: statusLabel(s), tone: STATUS_TONE[s] })),
+  ];
+  const th = "px-3 py-2 font-medium";
+
   return (
-    <div className="p-6 lg:p-8 space-y-6">
+    <div className="space-y-4 p-4 sm:p-6">
       {pageHeader}
 
-      {/* ── Controls Bar ── */}
-      <div className="flex flex-col sm:flex-row sm:items-center gap-3 bg-white border border-blue-200 p-4 rounded-xl shadow-sm">
-        {/* Search */}
-        <div className="flex-1 relative">
-          <Search className="absolute left-3 top-2.5 h-4 w-4 text-blue-400" />
-          <input
-            id="fixed-asset-search"
-            type="text"
-            placeholder="Search code, name, brand, serial, location..."
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            className="w-full pl-9 pr-4 py-2 text-sm bg-blue-50 border border-blue-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-purple-500/20 focus:border-purple-500 transition-colors"
-          />
-        </div>
-
-        {/* Category Filter */}
-        <div className="flex items-center gap-2">
-          <label className="text-xs font-semibold text-blue-500 uppercase tracking-wider shrink-0">Category</label>
-          <SearchableSelect
-            id="fixed-asset-category-filter"
-            value={categoryFilter}
-            onChange={(e) => { setCategoryFilter(e.target.value); setPage(1); }}
-            className="text-sm bg-blue-50 border border-blue-200 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-purple-500/20 focus:border-purple-500 text-blue-700"
-          >
-            <option value="All">All</option>
-            {categoryOptions.map((c) => (
-              <option key={c} value={c}>{c}</option>
-            ))}
-          </SearchableSelect>
-        </div>
-
-        {/* Status Filter */}
-        <div className="flex items-center gap-2">
-          <label className="text-xs font-semibold text-blue-500 uppercase tracking-wider shrink-0">Status</label>
-          <SearchableSelect
-            id="fixed-asset-status-filter"
-            value={statusFilter}
-            onChange={(e) => { setStatusFilter(e.target.value as StatusFilter); setPage(1); }}
-            className="text-sm bg-blue-50 border border-blue-200 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-purple-500/20 focus:border-purple-500 text-blue-700"
-          >
-            <option value="All">All</option>
-            {ASSET_STATUSES.map((s) => (
-              <option key={s} value={s}>{s === "Inactive" ? "Deactive" : s}</option>
-            ))}
-          </SearchableSelect>
-        </div>
-
-        {/* Sort */}
-        <div className="flex items-center gap-2">
-          <ArrowUpDown size={14} className="text-blue-400 shrink-0" />
-          <SearchableSelect
-            id="fixed-asset-sort"
-            value={sortKey}
-            onChange={(e) => { setSortKey(e.target.value as SortKey); setPage(1); }}
-            className="text-sm bg-blue-50 border border-blue-200 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-purple-500/20 focus:border-purple-500 text-blue-700"
-          >
-            {SORT_OPTIONS.map((o) => (
-              <option key={o.value} value={o.value}>{o.label}</option>
-            ))}
-          </SearchableSelect>
-        </div>
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-5" role="tablist" aria-label="Filter by status">
+        {STATUS_TILES.map((t) => {
+          const active = statusFilter === t.key;
+          const n = loading ? null : statusCounts[t.key];
+          return (
+            <button
+              key={t.key}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              onClick={() => {
+                setStatusFilter(t.key);
+                setPage(1);
+              }}
+              className={`relative flex min-w-0 flex-col items-start overflow-hidden rounded-lg border px-3 py-2 pl-3.5 text-left transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40 ${
+                active ? "border-indigo-300 bg-indigo-50/60 shadow-sm ring-1 ring-indigo-500/15" : "border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50"
+              }`}
+            >
+              <span className={`absolute inset-y-0 left-0 w-[3px] ${TONES[t.tone].bar}`} />
+              <span className={`flex w-full items-center gap-1.5 truncate text-[11px] font-medium ${active ? "text-indigo-700" : "text-slate-500"}`}>
+                <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${TONES[t.tone].dot}`} />
+                <span className="truncate">{t.label}</span>
+              </span>
+              <span className={`text-base font-semibold leading-tight tabular-nums ${active ? "text-indigo-900" : "text-slate-900"} ${n === 0 ? "opacity-40" : ""}`}>
+                {n === null ? "–" : n}
+              </span>
+            </button>
+          );
+        })}
       </div>
 
-      {/* ── Table Area ── */}
-      {loading ? (
-        <div className="h-64 flex flex-col items-center justify-center gap-2">
-          <Loader2 className="h-8 w-8 animate-spin text-purple-600" />
-          <p className="text-sm text-blue-500">Loading fixed assets...</p>
-        </div>
-      ) : errorMsg ? (
-        <div className="bg-rose-50 border border-rose-200 rounded-xl p-6 flex items-center gap-3 text-rose-700">
-          <AlertCircle size={18} />
-          <p className="text-sm font-medium">{errorMsg}</p>
-        </div>
-      ) : filtered.length === 0 ? (
-        <div className="bg-white border border-blue-200 rounded-xl p-12 text-center shadow-sm">
-          <div className="mx-auto w-12 h-12 rounded-full bg-purple-500/10 flex items-center justify-center mb-4">
-            <Armchair size={22} className="text-purple-600" />
+      <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
+        <div className="flex flex-col gap-2 border-b border-slate-100 px-4 py-2.5 lg:flex-row lg:items-center">
+          <div className="relative w-full lg:max-w-sm">
+            <Search size={14} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400" />
+            <input
+              id="fixed-asset-search"
+              type="text"
+              placeholder="Search code, name, brand, serial, location..."
+              value={search}
+              onChange={(e) => {
+                setSearch(e.target.value);
+                setPage(1);
+              }}
+              className={`${inputClass} pl-8`}
+            />
           </div>
-          <p className="text-blue-600 font-semibold">
-            {search || statusFilter !== "All" || categoryFilter !== "All"
-              ? "No fixed assets match your filters."
-              : "No fixed assets yet."}
-          </p>
-          <p className="text-xs text-blue-400 mt-1">
-            {search || statusFilter !== "All" || categoryFilter !== "All"
-              ? "Try adjusting your search or filter."
-              : 'Click "Add Fixed Asset" to create your first record.'}
-          </p>
-        </div>
-      ) : (
-        <div className="bg-white border border-blue-200 rounded-xl overflow-hidden shadow-sm">
-          <div className="overflow-x-auto">
-            <table className="w-full border-collapse text-left text-sm text-blue-600 whitespace-nowrap">
-              <thead className="bg-blue-50 text-xs font-bold uppercase tracking-wider text-blue-500 border-b border-blue-200">
-                <tr>
-                  <th className="px-5 py-4">Asset</th>
-                  <th className="px-5 py-4">Category</th>
-                  <th className="px-5 py-4">Brand / Model</th>
-                  <th className="px-5 py-4">Serial No</th>
-                  <th className="px-5 py-4">Purchase Date</th>
-                  <th className="px-5 py-4 text-right">Purchase Cost</th>
-                  <th className="px-5 py-4">Department</th>
-                  <th className="px-5 py-4">Assigned To</th>
-                  <th className="px-5 py-4">Location</th>
-                  <th className="px-5 py-4">Status</th>
-                  <th className="px-5 py-4 text-right">Action</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-blue-100">
-                {pageItems.map((item) => (
-                  <tr key={item.id} className="hover:bg-blue-50/50 transition-colors group">
-
-                    {/* Asset — clickable to Edit */}
-                    <td className="px-5 py-4">
-                      <button
-                        onClick={() => goEdit(item)}
-                        className="inline-flex items-center gap-2.5 text-left group/name"
-                        title="Click to edit"
-                      >
-                        <span className="w-8 h-8 rounded-lg bg-purple-500/10 text-purple-600 flex items-center justify-center shrink-0 group-hover/name:bg-purple-600 group-hover/name:text-white transition-all duration-200">
-                          <Armchair size={14} />
-                        </span>
-                        <span>
-                          <span className="block font-semibold text-blue-900 group-hover/name:text-purple-600 transition-colors">
-                            {item.assetCode}
-                          </span>
-                          <span className="block text-xs text-blue-500">{item.assetName}</span>
-                        </span>
-                        <Edit2 size={12} className="text-blue-300 group-hover/name:text-purple-500 opacity-0 group-hover/name:opacity-100 transition-all -ml-1" />
-                      </button>
-                    </td>
-
-                    <td className="px-5 py-4 text-blue-700">{item.assetCategory}</td>
-                    <td className="px-5 py-4 text-blue-700">
-                      {[item.brand, item.model].filter(Boolean).join(" / ") || "—"}
-                    </td>
-                    <td className="px-5 py-4 text-blue-500">{item.serialNumber || "—"}</td>
-                    <td className="px-5 py-4 text-blue-700">
-                      {item.purchaseDate ? formatDate(item.purchaseDate) : "—"}
-                    </td>
-                    <td className="px-5 py-4 text-right text-blue-700">${item.purchaseCost.toFixed(2)}</td>
-                    <td className="px-5 py-4 text-blue-700">{item.departmentName || "—"}</td>
-                    <td className="px-5 py-4 text-blue-700">{item.assignedToName || "—"}</td>
-                    <td className="px-5 py-4 text-blue-500">{item.location || "—"}</td>
-
-                    {/* Status */}
-                    <td className="px-5 py-4">
-                      <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold ${STATUS_STYLES[item.status].badge}`}>
-                        <span className={`w-1.5 h-1.5 rounded-full ${STATUS_STYLES[item.status].dot}`} />
-                        {item.status === "Inactive" ? "Deactive" : item.status}
-                      </span>
-                    </td>
-
-                    {/* Actions */}
-                    <td className="px-5 py-4 text-right flex items-center justify-end gap-2">
-                      <button
-                        onClick={() => goView(item)}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border border-blue-200 hover:bg-blue-100 text-blue-700 transition-all active:scale-95 cursor-pointer"
-                        title="View Details"
-                      >
-                        View
-                      </button>
-                      <button
-                        id={`btn-toggle-${item.id}`}
-                        onClick={() => handleToggleStatus(item)}
-                        className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-semibold border transition-all active:scale-95 cursor-pointer ${
-                          item.status === "Active"
-                            ? "text-rose-600 border-rose-200 hover:bg-rose-50"
-                            : "text-emerald-600 border-emerald-200 hover:bg-emerald-50"
-                        }`}
-                        title={item.status === "Active" ? "Deactivate" : "Activate"}
-                      >
-                        <Power size={12} />
-                        {item.status === "Active" ? "Deactivate" : "Activate"}
-                      </button>
-                      <button
-                        id={`btn-delete-${item.id}`}
-                        onClick={() => handleDelete(item)}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border border-rose-200 text-rose-600 hover:bg-rose-50 transition-all active:scale-95 cursor-pointer"
-                        title="Delete"
-                      >
-                        <Trash2 size={12} /> Delete
-                      </button>
-                    </td>
-                  </tr>
+          <div className="flex flex-wrap items-center gap-2 lg:ml-auto">
+            <div className="w-full sm:w-48">
+              <SearchableSelect
+                id="fixed-asset-category-filter"
+                aria-label="Category"
+                value={categoryFilter}
+                onChange={(e) => {
+                  setCategoryFilter(e.target.value);
+                  setPage(1);
+                }}
+                className={selectClass}
+              >
+                <option value="All">All categories</option>
+                {categoryOptions.map((c) => (
+                  <option key={c} value={c}>{c}</option>
                 ))}
-              </tbody>
-            </table>
-          </div>
-
-          {/* Pagination footer */}
-          <div className="px-5 py-3 border-t border-blue-100 flex items-center justify-between text-xs text-blue-500 bg-blue-50/50">
-            <span>
-              Showing{" "}
-              <span className="font-semibold text-blue-700">
-                {Math.min((page - 1) * PAGE_SIZE + 1, filtered.length)}–{Math.min(page * PAGE_SIZE, filtered.length)}
-              </span>{" "}
-              of{" "}
-              <span className="font-semibold text-blue-700">{filtered.length}</span>{" "}
-              records
-            </span>
-            <div className="flex items-center gap-1">
-              <button
-                id="fixed-asset-prev-page"
-                onClick={() => setPage((p) => Math.max(1, p - 1))}
-                disabled={page === 1}
-                className="p-1.5 rounded-lg border border-blue-200 hover:bg-blue-100 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
-              >
-                <ChevronLeft size={14} />
-              </button>
-              {Array.from({ length: totalPages }, (_, i) => i + 1)
-                .filter((p) => p === 1 || p === totalPages || Math.abs(p - page) <= 1)
-                .reduce<(number | "...")[]>((acc, p, i, arr) => {
-                  if (i > 0 && p - (arr[i - 1] as number) > 1) acc.push("...");
-                  acc.push(p);
-                  return acc;
-                }, [])
-                .map((p, i) =>
-                  p === "..." ? (
-                    <span key={`ellipsis-${i}`} className="px-1 text-blue-400">…</span>
-                  ) : (
-                    <button
-                      key={p}
-                      onClick={() => setPage(p as number)}
-                      className={`w-7 h-7 rounded-lg text-xs font-semibold transition-colors ${
-                        page === p
-                          ? "bg-purple-600 text-white shadow-sm"
-                          : "border border-blue-200 hover:bg-blue-100"
-                      }`}
-                    >
-                      {p}
-                    </button>
-                  )
-                )}
-              <button
-                id="fixed-asset-next-page"
-                onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-                disabled={page === totalPages}
-                className="p-1.5 rounded-lg border border-blue-200 hover:bg-blue-100 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
-              >
-                <ChevronRight size={14} />
-              </button>
+              </SearchableSelect>
             </div>
+            <div className="flex w-full items-center gap-1.5 sm:w-52">
+              <ArrowUpDown size={13} className="shrink-0 text-slate-400" />
+              <SearchableSelect
+                id="fixed-asset-sort"
+                aria-label="Sort"
+                value={sortKey}
+                onChange={(e) => {
+                  setSortKey(e.target.value as SortKey);
+                  setPage(1);
+                }}
+                className={selectClass}
+              >
+                {SORT_OPTIONS.map((o) => (
+                  <option key={o.value} value={o.value}>{o.label}</option>
+                ))}
+              </SearchableSelect>
+            </div>
+            {hasFilters && (
+              <button type="button" onClick={clearFilters} className={buttonClass("ghost", "sm")}>
+                Clear filters
+              </button>
+            )}
           </div>
         </div>
-      )}
+
+        {errorMsg && <ErrorBlock message={errorMsg} />}
+
+        {loading ? (
+          <LoadingBlock label="Loading fixed assets..." />
+        ) : filtered.length === 0 ? (
+          hasFilters ? (
+            <EmptyState
+              icon={SearchX}
+              tone="slate"
+              title="No fixed assets match these filters"
+              action={
+                <button type="button" onClick={clearFilters} className={buttonClass("secondary", "md")}>
+                  Clear filters
+                </button>
+              }
+            />
+          ) : (
+            <EmptyState
+              icon={Armchair}
+              tone="violet"
+              title="No fixed assets yet"
+              description="Register machinery, tools and equipment to track who holds them and where they are."
+              action={
+                <button type="button" onClick={goAdd} className={buttonClass("primary", "md")}>
+                  <Plus size={14} /> Add Fixed Asset
+                </button>
+              }
+            />
+          )
+        ) : (
+          <>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-[13px]">
+                <thead>
+                  <tr className="border-b border-slate-100 bg-slate-50/70 text-[11px] font-medium uppercase tracking-wide text-slate-500">
+                    <th className="py-2 pl-4 pr-3 font-medium">Asset</th>
+                    <th className={`${th} hidden md:table-cell`}>Category</th>
+                    <th className={`${th} hidden xl:table-cell`}>Brand / Model</th>
+                    <th className={`${th} hidden lg:table-cell`}>Purchased</th>
+                    <th className={`${th} hidden text-right sm:table-cell`}>Cost</th>
+                    <th className={`${th} hidden lg:table-cell`}>Custodian</th>
+                    <th className={th}>Status</th>
+                    <th className="px-4 py-2 text-right font-medium">Action</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {pageItems.map((item) => {
+                    const active = item.status === "Active";
+                    const retired = item.status === "Disposed" || item.status === "Inactive";
+                    return (
+                      <tr
+                        key={item.id}
+                        className={`group align-top transition-colors hover:bg-indigo-50/40 ${
+                          item.status === "Under Maintenance" ? "bg-amber-50/30 shadow-[inset_3px_0_0_0_rgb(245_158_11)]" : ""
+                        }`}
+                      >
+                        <td className="py-2 pl-4 pr-3">
+                          <button type="button" onClick={() => goView(item)} className="flex min-w-0 max-w-[280px] items-center gap-2.5 text-left" title="View details">
+                            <span className={`inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg ring-1 ring-inset ${retired ? TONES.slate.tile : TONES.violet.tile}`}>
+                              <Armchair size={13} />
+                            </span>
+                            <span className="min-w-0">
+                              <span className="block truncate font-mono text-[13px] font-semibold text-indigo-600 group-hover:text-indigo-800 group-hover:underline">
+                                {item.assetCode}
+                              </span>
+                              <span className={`block truncate text-[11px] ${retired ? "text-slate-400 line-through decoration-slate-300" : "text-slate-500"}`} title={item.assetName}>
+                                {item.assetName}
+                              </span>
+                            </span>
+                          </button>
+                        </td>
+                        <td className="hidden px-3 py-2 text-slate-600 md:table-cell">{item.assetCategory || "—"}</td>
+                        <td className="hidden max-w-[200px] px-3 py-2 xl:table-cell">
+                          <p className="truncate text-slate-700">{[item.brand, item.model].filter(Boolean).join(" / ") || "—"}</p>
+                          {item.serialNumber && <p className="truncate font-mono text-[11px] text-slate-500">SN {item.serialNumber}</p>}
+                        </td>
+                        <td className="hidden whitespace-nowrap px-3 py-2 text-xs text-slate-600 lg:table-cell">
+                          {item.purchaseDate ? formatDate(item.purchaseDate) : "—"}
+                        </td>
+                        <td className="hidden whitespace-nowrap px-3 py-2 text-right tabular-nums text-slate-700 sm:table-cell">{fmtMoney(item.purchaseCost)}</td>
+                        <td className="hidden max-w-[200px] px-3 py-2 lg:table-cell">
+                          <p className="truncate text-slate-700">{item.assignedToName || item.departmentName || "—"}</p>
+                          {(item.assignedToName && item.departmentName) || item.location ? (
+                            <p className="truncate text-[11px] text-slate-500">
+                              {[item.assignedToName ? item.departmentName : null, item.location].filter(Boolean).join(" · ")}
+                            </p>
+                          ) : null}
+                        </td>
+                        <td className="px-3 py-2">
+                          <StatusBadge status={statusLabel(item.status)} tone={STATUS_TONE[item.status]} />
+                        </td>
+                        <td className="px-4 py-2">
+                          <div className="flex items-center justify-end gap-1 lg:opacity-75 lg:group-hover:opacity-100">
+                            <button type="button" onClick={() => goView(item)} className={buttonClass("ghost", "sm", "w-7 px-0")} title="View" aria-label="View">
+                              <Eye size={13} />
+                            </button>
+                            <button type="button" onClick={() => goEdit(item)} className={buttonClass("ghost", "sm", "w-7 px-0")} title="Edit" aria-label="Edit">
+                              <Edit2 size={13} />
+                            </button>
+                            <button
+                              id={`btn-toggle-${item.id}`}
+                              type="button"
+                              onClick={() => handleToggleStatus(item)}
+                              className={buttonClass(
+                                "ghost",
+                                "sm",
+                                `w-7 px-0 ${active ? "hover:bg-amber-50 hover:text-amber-600" : "hover:bg-emerald-50 hover:text-emerald-600"}`
+                              )}
+                              title={active ? "Deactivate" : "Set Active"}
+                              aria-label={active ? "Deactivate" : "Set Active"}
+                            >
+                              <Power size={13} />
+                            </button>
+                            <button
+                              id={`btn-delete-${item.id}`}
+                              type="button"
+                              onClick={() => handleDelete(item)}
+                              className={buttonClass("ghost", "sm", "w-7 px-0 hover:bg-rose-50 hover:text-rose-600")}
+                              title="Delete"
+                              aria-label="Delete"
+                            >
+                              <Trash2 size={13} />
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+
+            {/* Pagination footer */}
+            <div className="flex items-center justify-between gap-2 border-t border-slate-100 px-4 py-2 text-[11px] text-slate-500">
+              <span>
+                Showing{" "}
+                <span className="font-medium tabular-nums text-slate-700">
+                  {Math.min((page - 1) * PAGE_SIZE + 1, filtered.length)}–{Math.min(page * PAGE_SIZE, filtered.length)}
+                </span>{" "}
+                of <span className="font-medium tabular-nums text-slate-700">{filtered.length}</span>
+              </span>
+              {totalPages > 1 && (
+                <div className="flex items-center gap-1">
+                  <button
+                    id="fixed-asset-prev-page"
+                    type="button"
+                    onClick={() => setPage((p) => Math.max(1, p - 1))}
+                    disabled={page === 1}
+                    className={buttonClass("secondary", "xs", "w-6 px-0")}
+                    aria-label="Previous page"
+                  >
+                    <ChevronLeft size={13} />
+                  </button>
+                  {Array.from({ length: totalPages }, (_, i) => i + 1)
+                    .filter((p) => p === 1 || p === totalPages || Math.abs(p - page) <= 1)
+                    .reduce<(number | "...")[]>((acc, p, i, arr) => {
+                      if (i > 0 && p - (arr[i - 1] as number) > 1) acc.push("...");
+                      acc.push(p);
+                      return acc;
+                    }, [])
+                    .map((p, i) =>
+                      p === "..." ? (
+                        <span key={`ellipsis-${i}`} className="px-1 text-slate-400">…</span>
+                      ) : (
+                        <button
+                          key={p}
+                          type="button"
+                          onClick={() => setPage(p as number)}
+                          className={buttonClass(page === p ? "primary" : "secondary", "xs", "min-w-6 tabular-nums")}
+                          aria-current={page === p ? "page" : undefined}
+                        >
+                          {p}
+                        </button>
+                      )
+                    )}
+                  <button
+                    id="fixed-asset-next-page"
+                    type="button"
+                    onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                    disabled={page === totalPages}
+                    className={buttonClass("secondary", "xs", "w-6 px-0")}
+                    aria-label="Next page"
+                  >
+                    <ChevronRight size={13} />
+                  </button>
+                </div>
+              )}
+            </div>
+          </>
+        )}
+      </div>
     </div>
   );
+}
+
+function fmtMoney(n: number) {
+  return n.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }

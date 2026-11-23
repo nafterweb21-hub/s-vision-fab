@@ -140,11 +140,24 @@ export default function DeliveryOrderFormPage() {
     }
   }, [id]);
 
+  const blankItem = () => ({ workOrderNo: "", description: "", quantity: 0, uomId: "", totalValue: "", deliveryDate: "" });
+
+  // A line counts as filled once it has a WO, description, qty, value or date; a UOM alone doesn't.
+  const isBlankItem = (item: any) =>
+    !String(item.workOrderNo || "").trim() &&
+    !String(item.description || "").trim() &&
+    !Number(item.quantity) &&
+    (item.totalValue === "" || item.totalValue == null) &&
+    !item.deliveryDate;
+
+  // Lines that will actually be saved: untouched blank lines (e.g. the auto-added trailing row) are dropped.
+  const filledItems = (): any[] => formData.items.filter((it: any) => !isBlankItem(it));
+
   // Client-side checks shared by Save and Submit; the server re-checks everything.
   const validate = (): string | null => {
     // doNo is assigned by the server on create, so it is not asked for here.
     if (!formData.customerId || !formData.salesOrderId) return "Please fill in Customer and Sales Order.";
-    if (formData.items.length === 0) return "Please add at least one work order item.";
+    if (filledItems().length === 0) return "Please add at least one work order item.";
     const over = overWorkOrders();
     if (over.length) {
       return `Quantity exceeds the remaining work order balance: ${over
@@ -163,7 +176,7 @@ export default function DeliveryOrderFormPage() {
     const res = await fetch(url, {
       method,
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(formData),
+      body: JSON.stringify({ ...formData, items: filledItems() }),
     });
 
     const resData = await res.json();
@@ -223,13 +236,7 @@ export default function DeliveryOrderFormPage() {
   };
 
   const addItem = () => {
-    setFormData((prev: any) => ({
-      ...prev,
-      items: [
-        ...prev.items,
-        { workOrderNo: "", description: "", quantity: 0, uomId: "", totalValue: "", deliveryDate: "" },
-      ],
-    }));
+    setFormData((prev: any) => ({ ...prev, items: [...prev.items, blankItem()] }));
   };
 
   // Total Value defaults to DO qty × the SO line's unit price; the user may overwrite it.
@@ -275,6 +282,12 @@ export default function DeliveryOrderFormPage() {
 
     if ((field === "workOrderNo" || field === "quantity") && wasAuto) {
       newItems[index].totalValue = suggestedValue(newItems[index]);
+    }
+
+    // Filling the last line opens a fresh blank line below it, so the user
+    // never has to click "Add Item" between entries.
+    if (index === newItems.length - 1 && !isBlankItem(newItems[index])) {
+      newItems.push(blankItem());
     }
 
     setFormData((prev: any) => ({ ...prev, items: newItems }));
@@ -344,7 +357,8 @@ export default function DeliveryOrderFormPage() {
     ? metadata.customers.find((c: any) => c.id === formData.customerId)
     : null;
 
-  const items: any[] = formData.items;
+  // Filled lines only, for counts/totals/checks; the editor below renders every line (formData.items).
+  const items: any[] = filledItems();
   const totalValue = items.reduce((s: number, it: any) => s + (Number(it.totalValue) || 0), 0);
   const totalDelivering = items.reduce((s: number, it: any) => s + (Number(it.quantity) || 0), 0);
   const linesWithWoQty = items.filter((it) => woQtyFor(it) != null);
@@ -468,7 +482,7 @@ export default function DeliveryOrderFormPage() {
         </div>
       )}
 
-      <div className="grid min-w-0 grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1fr)_320px]">
+      <div className="min-w-0 space-y-4">
         {/* Main column */}
         <div className="min-w-0 space-y-4">
           {/* Delivery details */}
@@ -677,14 +691,14 @@ export default function DeliveryOrderFormPage() {
             }
             description="QC-approved work orders from the selected sales order"
             actions={
-              isDraft && items.length > 0 ? (
+              isDraft && formData.items.length > 0 ? (
                 <button type="button" onClick={addItem} className={buttonClass("link", "sm")}>
                   <Plus size={14} /> Add Item
                 </button>
               ) : undefined
             }
           >
-            {items.length === 0 ? (
+            {formData.items.length === 0 ? (
               <EmptyState
                 boxed
                 icon={Package}
@@ -705,7 +719,7 @@ export default function DeliveryOrderFormPage() {
               />
             ) : (
               <div className="space-y-3">
-                {items.map((item: any, index: number) => {
+                {formData.items.map((item: any, index: number) => {
                   const partName = partNameFor(item);
                   const qty = Number(item.quantity) || 0;
                   const woQty = woQtyFor(item);
@@ -904,7 +918,7 @@ export default function DeliveryOrderFormPage() {
           </Card>
         </div>
 
-        {/* Right rail */}
+        {/* Summary */}
         <div className="min-w-0 space-y-4">
           {/* Summary — dark anchor echoing the sidebar */}
           <section className="overflow-hidden rounded-xl bg-[#111827] text-slate-300 shadow-lg shadow-slate-900/10 ring-1 ring-white/5">

@@ -1,4 +1,5 @@
 "use client";
+import { workOrderHref } from "@/lib/work-order-url";
 
 import React, { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
@@ -33,7 +34,6 @@ type CostData = {
   margin: number | null;
   /** Value of Draft / pending-approval POs, not counted in the costs. */
   pendingPoCost: number;
-  committedPoCount: number;
   status: string;
 };
 
@@ -317,7 +317,7 @@ export default function CostMonitoringPage() {
                     <tr key={item.workOrderNo} className="align-top transition-colors hover:bg-indigo-50/40">
                       <td className="py-2 pl-4 pr-3">
                         <Link
-                          href={`/dashboard/production/work-order/${item.workOrderNo}`}
+                          href={workOrderHref(item.workOrderNo)}
                           className="font-mono text-[13px] font-semibold text-indigo-600 hover:text-indigo-800 hover:underline"
                         >
                           {item.workOrderNo}

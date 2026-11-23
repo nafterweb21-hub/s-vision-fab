@@ -3,6 +3,8 @@ import { prisma } from "@/lib/prisma";
 import { Prisma } from "@/generated/prisma";
 import { nextDocumentNo } from "@/lib/document-numbering";
 import { assertReturnWithinSrf, ReturnQtyError } from "@/lib/subcon-reject";
+import { recomputeRoutingSubconReceivedForSrf } from "@/lib/subcon-receipt";
+import { recomputePoReceiveStatus } from "@/lib/po-receive-status";
 
 export async function GET(request: Request) {
   try {
@@ -141,20 +143,10 @@ export async function POST(request: Request) {
             data: { receiveStatus },
           });
           
-          // Note: "The specific routing process in work order can start only when subcon PO quantity has been fully received."
-          // So if fully received, we should probably update the Routing Process fullyReceived = true
-          if (receiveStatus === "Fully Received") {
-            const srfWithPOItem = await tx.subconRequestForm.findUnique({
-              where: { id: subconRequestFormId },
-              include: { purchaseOrderItem: true },
-            });
-            if (srfWithPOItem?.purchaseOrderItem?.woRoutingProcessId) {
-               await tx.routingProcess.update({
-                  where: { id: srfWithPOItem.purchaseOrderItem.woRoutingProcessId },
-                  data: { fullyReceived: true }
-               });
-            }
-          }
+          // The routing process is fully received only once every PO-Subcon line
+          // for it is returned — not when this one SRF is.
+          await recomputeRoutingSubconReceivedForSrf(tx, subconRequestFormId);
+          await recomputePoReceiveStatus(tx, srt.purchaseOrderId);
         }
       }
 

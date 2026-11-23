@@ -71,6 +71,8 @@ export async function createProcessProfileAction(formData: FormData) {
 
 export async function updateProcessProfileAction(id: string, formData: FormData) {
   try {
+    const mainProcessId = formData.get("mainProcessId")?.toString().trim();
+    const routingProcess = formData.get("routingProcess")?.toString().trim();
     const costPerMinute = parseFloat(formData.get("costPerMinute")?.toString() || "0");
     const remark = formData.get("remark")?.toString().trim();
     
@@ -78,9 +80,13 @@ export async function updateProcessProfileAction(id: string, formData: FormData)
     const sprayPainting = formData.get("sprayPainting") === "on";
     const machining = formData.get("machining") === "on";
 
+    if (!mainProcessId) return { success: false, error: "Main Process is required" };
+    if (!routingProcess) return { success: false, error: "Routing Process is required" };
     if (isNaN(costPerMinute) || costPerMinute < 0) return { success: false, error: "Cost Per Minute must be a valid positive number" };
 
     const data = await updateProcessProfile(id, {
+      mainProcessId,
+      routingProcess,
       welding,
       sprayPainting,
       machining,

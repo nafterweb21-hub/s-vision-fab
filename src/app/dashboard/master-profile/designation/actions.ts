@@ -1,83 +1,79 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { auth } from "@/lib/auth";
 import {
-  getDesignationProfiles,
   createDesignationProfile,
-  updateDesignationProfile,
-  deleteDesignationProfile,
+  getDesignationListRows,
+  getDesignationProfiles,
+  toggleDesignationStatus,
+  updateDesignationRemark,
+  voidDesignationProfile,
 } from "@/lib/designation-profiles";
 
+const PATH = "/dashboard/master-profile/designation";
+const errMsg = (e: unknown, fallback: string) => (e instanceof Error ? e.message : fallback);
+
+/** Who to record in createdBy / updatedBy (was hard-coded "Admin"). */
+async function actor() {
+  const session = await auth();
+  return session?.user?.name || session?.user?.email || undefined;
+}
+
+/** Non-voided designations. Shape unchanged: used by other screens. */
 export async function getDesignationProfileItems() {
   try {
     const data = await getDesignationProfiles();
     return { success: true, data };
-  } catch (error: any) {
-    return { success: false, error: error.message || "Failed to get designation profiles" };
+  } catch (error) {
+    return { success: false, error: errMsg(error, "Failed to get designation profiles") };
   }
 }
 
-export async function createDesignationProfileItem(formData: FormData) {
+export async function getDesignationListItems() {
   try {
-    const designation = formData.get("designation")?.toString().trim();
-    const remark = formData.get("remark")?.toString().trim();
-
-    if (!designation) {
-      return { success: false, error: "Designation is required" };
-    }
-
-    const createdBy = "Admin"; 
-
-    const data = await createDesignationProfile({ designation, remark, createdBy });
-    revalidatePath("/dashboard/master-profile/designation");
-    return { success: true, data };
-  } catch (error: any) {
-    return { success: false, error: error.message || "Failed to create designation profile" };
+    return { success: true as const, data: await getDesignationListRows() };
+  } catch (error) {
+    return { success: false as const, error: errMsg(error, "Failed to load designations") };
   }
 }
 
-export async function updateDesignationProfileItem(id: string, formData: FormData) {
+export async function createDesignationProfileItem(input: { designation: string; remark?: string }) {
   try {
-    const designation = formData.get("designation")?.toString().trim();
-    const remark = formData.get("remark")?.toString().trim();
-    
-    if (!designation) {
-      return { success: false, error: "Designation is required" };
-    }
+    const data = await createDesignationProfile({ ...input, createdBy: await actor() });
+    revalidatePath(PATH);
+    return { success: true as const, id: data.id };
+  } catch (error) {
+    return { success: false as const, error: errMsg(error, "Failed to create designation") };
+  }
+}
 
-    const updatedBy = "Admin";
-
-    const data = await updateDesignationProfile(id, { designation, remark, updatedBy });
-    revalidatePath("/dashboard/master-profile/designation");
-    return { success: true, data };
-  } catch (error: any) {
-    return { success: false, error: error.message || "Failed to update designation profile" };
+export async function updateDesignationProfileItem(id: string, input: { remark?: string }) {
+  try {
+    await updateDesignationRemark(id, input.remark, await actor());
+    revalidatePath(PATH);
+    return { success: true as const };
+  } catch (error) {
+    return { success: false as const, error: errMsg(error, "Failed to update designation") };
   }
 }
 
 export async function toggleDesignationProfileStatus(id: string) {
   try {
-    const items = await getDesignationProfiles();
-    const item = items.find((i: any) => i.id === id);
-    if (!item) throw new Error("Not found");
-
-    const newStatus = item.status === "Active" ? "Inactive" : "Active";
-    const updatedBy = "Admin";
-    await updateDesignationProfile(id, { status: newStatus, updatedBy });
-    revalidatePath("/dashboard/master-profile/designation");
-    return { success: true };
-  } catch (error: any) {
-    return { success: false, error: error.message || "Failed to toggle status" };
+    const row = await toggleDesignationStatus(id, await actor());
+    revalidatePath(PATH);
+    return { success: true as const, status: row.status };
+  } catch (error) {
+    return { success: false as const, error: errMsg(error, "Failed to change status") };
   }
 }
 
-export async function deleteDesignationProfileItem(id: string) {
+export async function voidDesignationProfileItem(id: string) {
   try {
-    const updatedBy = "Admin";
-    await deleteDesignationProfile(id, updatedBy);
-    revalidatePath("/dashboard/master-profile/designation");
-    return { success: true };
-  } catch (error: any) {
-    return { success: false, error: error.message || "Failed to delete designation profile" };
+    await voidDesignationProfile(id, await actor());
+    revalidatePath(PATH);
+    return { success: true as const };
+  } catch (error) {
+    return { success: false as const, error: errMsg(error, "Failed to void designation") };
   }
 }

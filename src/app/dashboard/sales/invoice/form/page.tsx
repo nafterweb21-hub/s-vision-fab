@@ -52,7 +52,7 @@ import {
   textareaClass,
   textareaSmClass,
 } from "@/components/form-ui";
-import { getInvoiceFormData, getPendingDOs, getDOItemsForInvoice, getInvoice, createInvoice, updateInvoice, reviseInvoice, submitInvoice, voidInvoice } from "../invoice.actions";
+import { getInvoiceFormData, getPendingDOs, getDOItemsForInvoice, getSalesOrdersForInvoice, getCompletedWorkOrdersForSO, getInvoice, createInvoice, updateInvoice, reviseInvoice, submitInvoice, voidInvoice } from "../invoice.actions";
 import { PAYMENT_TONE, einvoiceTone, invoicePaymentState, invoiceStatusTone, invoiceReviseBlockReason, invoiceVoidBlockReason, isInvoiceOverdue, normalizeInvoiceStatus } from "../inv-status";
 
 function fmtDate(value: string | Date | null | undefined): string {
@@ -102,6 +102,7 @@ export default function InvoiceFormPage() {
     items: [],
     poNo: "",
     vehicleNumber: "",
+    salesOrderId: "",
   });
 
   const [metadata, setMetadata] = useState<any>({
@@ -116,6 +117,9 @@ export default function InvoiceFormPage() {
   });
 
   const [pendingDOs, setPendingDOs] = useState<any[]>([]);
+  // Optional Sales Order reference and its completed WOs (suggested in the line-item WO field).
+  const [salesOrders, setSalesOrders] = useState<any[]>([]);
+  const [soWorkOrders, setSoWorkOrders] = useState<any[]>([]);
   const [errorMsg, setErrorMsg] = useState("");
   const [status, setStatus] = useState("Draft");
   const [revision, setRevision] = useState(0);
@@ -161,6 +165,7 @@ export default function InvoiceFormPage() {
           consigneeState: data.consigneeState || "",
           consigneeCountry: data.consigneeCountry || "India",
           invoiceDate: new Date(data.invoiceDate).toISOString().split("T")[0],
+          salesOrderId: data.salesOrderId || "",
           doIds: data.deliveryOrders.map((doLink: any) => doLink.deliveryOrderId),
           items: data.items.map((item: any) => ({
              ...item,
@@ -178,6 +183,16 @@ export default function InvoiceFormPage() {
         setDifferentShipTo(hasDifferentShipTo(data));
 
         if (data.customerId) {
+           const [soRes, woRes] = await Promise.all([
+             getSalesOrdersForInvoice(data.customerId),
+             data.salesOrderId ? getCompletedWorkOrdersForSO(data.salesOrderId) : Promise.resolve(null),
+           ]);
+           const orders = soRes.success ? (soRes.data || []) : [];
+           // Keep the saved SO selectable even if it has since been voided/revised.
+           if (data.salesOrder && !orders.some((o: any) => o.id === data.salesOrder.id)) orders.push(data.salesOrder);
+           setSalesOrders(orders);
+           setSoWorkOrders(woRes?.success ? (woRes.data || []) : []);
+
            const doRes = await getPendingDOs(data.customerId, id);
            const linkedDOs = (data.deliveryOrders || []).map((l: any) => l.deliveryOrder).filter(Boolean);
            const fetchedDOs = doRes.success ? (doRes.data || []) : [];
@@ -249,17 +264,35 @@ export default function InvoiceFormPage() {
       amountBeforeTax: 0,
       taxAmount: 0,
       amountAfterTax: 0,
-      roundOff: 0
+      roundOff: 0,
+      salesOrderId: "",
     }));
     setDifferentShipTo(false);
+    setSoWorkOrders([]);
 
-    // Fetch DOs
+    // Fetch DOs and Sales Orders
     if (customerId) {
-      const doRes = await getPendingDOs(customerId, isEdit ? id! : undefined);
+      const [doRes, soRes] = await Promise.all([
+        getPendingDOs(customerId, isEdit ? id! : undefined),
+        getSalesOrdersForInvoice(customerId),
+      ]);
       setPendingDOs(doRes.success ? (doRes.data || []) : []);
+      setSalesOrders(soRes.success ? (soRes.data || []) : []);
     } else {
       setPendingDOs([]);
+      setSalesOrders([]);
     }
+  };
+
+  const handleSalesOrderChange = async (salesOrderId: string) => {
+    setFormData((prev: any) => ({ ...prev, salesOrderId }));
+    if (!salesOrderId) {
+      setSoWorkOrders([]);
+      return;
+    }
+    const res = await getCompletedWorkOrdersForSO(salesOrderId);
+    setSoWorkOrders(res.success ? (res.data || []) : []);
+    if (!res.success) setErrorMsg(res.error || "Failed to load work orders for the Sales Order");
   };
 
   const handleContactChange = (contactId: string) => {
@@ -367,7 +400,14 @@ Branch: ${bank.branchCode || ""}`;
     try {
       const res = await getDOItemsForInvoice(newDoIds);
       if (res.success) {
-        const newItems = res.data || [];
+        const headerTax = formData.taxTypeId
+          ? metadata.taxes.find((t: any) => t.id === formData.taxTypeId)
+          : null;
+        const newItems = (res.data || []).map((item: any) =>
+          headerTax && !item.taxTypeId
+            ? { ...item, taxTypeId: headerTax.id, taxRate: Number(headerTax.taxRate) || 0 }
+            : item
+        );
         const totals = calculateTotals(newItems);
         setFormData((prev: any) => ({
           ...prev,
@@ -394,6 +434,29 @@ Branch: ${bank.branchCode || ""}`;
       }
     }
 
+    // Picking a completed WO of the selected Sales Order pre-fills the line.
+    // A fresh line (no description / price yet) takes everything; otherwise only
+    // the empty fields are filled so typed values are never overwritten.
+    if (field === "workOrderNo") {
+      const wo = soWorkOrders.find((w: any) => w.workOrderNo === String(value).trim());
+      if (wo) {
+        const line = newItems[index];
+        const fresh = !line.description && !Number(line.unitPrice);
+        if (!line.description) line.description = wo.description;
+        if (!line.uomId) line.uomId = wo.uomId;
+        if (fresh) {
+          if (wo.quantity > 0) line.quantity = wo.quantity;
+          line.unitPrice = wo.unitPrice;
+        }
+        if (!line.taxTypeId && wo.taxTypeId) {
+          const tax = metadata.taxes.find((t: any) => t.id === wo.taxTypeId);
+          line.taxTypeId = wo.taxTypeId;
+          line.taxRate = tax ? Number(tax.taxRate) : wo.taxRate;
+        }
+        line.amount = Math.round(((Number(line.quantity) || 0) * (Number(line.unitPrice) || 0)) * 100) / 100;
+      }
+    }
+
     if (field === "taxTypeId") {
        const tax = metadata.taxes.find((t: any) => t.id === value);
        newItems[index].taxRate = tax ? Number(tax.taxRate) : 0;
@@ -405,27 +468,60 @@ Branch: ${bank.branchCode || ""}`;
       newItems[index].amount = Math.round((qty * price) * 100) / 100;
     }
 
+    // Typing into the last line opens a fresh blank line below it, so the user
+    // never has to click "Add Item" between entries.
+    if (index === newItems.length - 1 && !isBlankItem(newItems[index])) {
+      newItems.push(blankItem(newItems.length + 1));
+    }
+
     const totals = calculateTotals(newItems);
     setFormData((prev: any) => ({ ...prev, items: newItems, ...totals }));
   };
 
+  // Invoice-level tax (optional): picking one copies it onto every line item.
+  // Lines can still be changed individually afterwards; new lines default to it.
+  const handleHeaderTaxChange = (taxTypeId: string) => {
+    const tax = metadata.taxes.find((t: any) => t.id === taxTypeId);
+    const taxRate = tax ? Number(tax.taxRate) : 0;
+    setFormData((prev: any) => {
+      const newItems = taxTypeId
+        ? prev.items.map((item: any) => ({ ...item, taxTypeId, taxRate }))
+        : prev.items;
+      const totals = calculateTotals(newItems);
+      return { ...prev, taxTypeId, items: newItems, ...totals };
+    });
+  };
+
+  const blankItem = (lineNo: number) => ({
+    lineNo,
+    workOrderNo: "",
+    partId: null,
+    description: "",
+    quantity: 1,
+    uomId: "",
+    unitPrice: 0,
+    amount: 0,
+    remark: "",
+    hsnCode: "",
+    taxTypeId: formData.taxTypeId || "",
+    taxRate: formData.taxTypeId
+      ? Number(metadata.taxes.find((t: any) => t.id === formData.taxTypeId)?.taxRate) || 0
+      : 0,
+    taxAmount: 0,
+  });
+
+  // A line counts as filled once any identifying/pricing field has a value.
+  // UOM, tax and the default qty of 1 alone don't make a line "used".
+  const isBlankItem = (item: any) =>
+    !item.partId &&
+    !String(item.workOrderNo || "").trim() &&
+    !String(item.description || "").trim() &&
+    !String(item.remark || "").trim() &&
+    !String(item.hsnCode || "").trim() &&
+    !Number(item.unitPrice);
+
   const handleAddItem = () => {
-    const newItem = {
-      lineNo: formData.items.length + 1,
-      workOrderNo: "",
-      partId: null,
-      description: "",
-      quantity: 1,
-      uomId: "",
-      unitPrice: 0,
-      amount: 0,
-      remark: "",
-      hsnCode: "",
-      taxTypeId: "",
-      taxRate: 0,
-      taxAmount: 0,
-    };
-    const newItems = [...formData.items, newItem];
+    const newItems = [...formData.items, blankItem(formData.items.length + 1)];
     const totals = calculateTotals(newItems);
     setFormData((prev: any) => ({ ...prev, items: newItems, ...totals }));
   };
@@ -444,28 +540,28 @@ Branch: ${bank.branchCode || ""}`;
       setErrorMsg("Please fill in all mandatory fields.");
       return;
     }
-    if (!formData.billToId || !formData.contactPersonId || !formData.email) {
-      setErrorMsg("Please complete all mandatory fields in 'Details of Buyer | Billed to' (Bill To Address, Contact Person, Email).");
+    if (!formData.billToId || !formData.contactPersonId) {
+      setErrorMsg("Please complete all mandatory fields in 'Details of Buyer | Billed to' (Bill To Address, Contact Person).");
       return;
     }
-    if (differentShipTo && !formData.shipToId) {
-      setErrorMsg("Please select a Ship To Address, or turn off 'Different Ship To Address'.");
-      return;
-    }
-    if (formData.items.length === 0) {
+    // Drop untouched blank lines (e.g. the auto-added trailing row) before validating/saving.
+    const items = formData.items
+      .filter((item: any) => !isBlankItem(item))
+      .map((item: any, idx: number) => ({ ...item, lineNo: idx + 1 }));
+    if (items.length === 0) {
       setErrorMsg("Please add at least one item or select a DO.");
       return;
     }
     const isSez = selectedCustomer?.isSez;
     if (!isSez) {
-      const itemWithoutTax = formData.items.find((item: any) => !item.taxTypeId);
+      const itemWithoutTax = items.find((item: any) => !item.taxTypeId);
       if (itemWithoutTax) {
         setErrorMsg(`Please select a Tax for item #${itemWithoutTax.lineNo || 1}.`);
         return;
       }
     }
 
-    const payload = { ...formData };
+    const payload = { ...formData, items, ...calculateTotals(items) };
     if (payload.items?.length > 0) {
       const itemWithTax = payload.items.find((i: any) => i.taxTypeId);
       if (itemWithTax && !payload.taxTypeId) {
@@ -588,7 +684,7 @@ Branch: ${bank.branchCode || ""}`;
   const hasPaymentData = isEdit && formData.balanceDue !== undefined && formData.balanceDue !== null;
   const voidBlockReason = isEdit ? invoiceVoidBlockReason({ ...formData, status }) : null;
   const reviseBlockReason = isEdit ? invoiceReviseBlockReason({ ...formData, status }) : null;
-  const totalQty = formData.items.reduce((sum: number, it: any) => sum + (Number(it.quantity) || 0), 0);
+  const totalQty = formData.items.filter((it: any) => !isBlankItem(it)).reduce((sum: number, it: any) => sum + (Number(it.quantity) || 0), 0);
 
   return (
     <div className="w-full space-y-4 pb-24">
@@ -706,7 +802,7 @@ Branch: ${bank.branchCode || ""}`;
         </div>
       )}
 
-      <div className="grid min-w-0 grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1fr)_320px]">
+      <div className="min-w-0 space-y-4">
         {/* Main column */}
         <div className="min-w-0 space-y-4">
           {/* Invoice details */}
@@ -771,6 +867,19 @@ Branch: ${bank.branchCode || ""}`;
                   className={inputClass}
                 />
               </Field>
+              <Field label="Sales Order" help={formData.salesOrderId ? `${soWorkOrders.length} completed WO(s) — pick in the line WO field` : undefined}>
+                <SearchableSelect
+                  value={formData.salesOrderId || ""}
+                  onChange={(e) => handleSalesOrderChange(e.target.value)}
+                  disabled={!isDraft || !formData.customerId}
+                  className={selectTriggerClass}
+                >
+                  <option value="">{formData.customerId ? "None (optional)" : "Pick a customer first"}</option>
+                  {salesOrders.map((so: any) => (
+                    <option key={so.id} value={so.id}>{so.orderNo}</option>
+                  ))}
+                </SearchableSelect>
+              </Field>
               <Field label="Vehicle Number">
                 <input
                   type="text"
@@ -780,11 +889,24 @@ Branch: ${bank.branchCode || ""}`;
                   className={inputClass}
                 />
               </Field>
+              <Field label="Tax" help="Optional — applied to all line items; each line can still be changed">
+                <SearchableSelect
+                  value={formData.taxTypeId || ""}
+                  onChange={(e) => handleHeaderTaxChange(e.target.value)}
+                  disabled={!isDraft}
+                  className={selectTriggerClass}
+                >
+                  <option value="">None (set per line)</option>
+                  {metadata.taxes.map((t: any) => (
+                    <option key={t.id} value={t.id}>{t.taxType} ({t.taxRate}%)</option>
+                  ))}
+                </SearchableSelect>
+              </Field>
             </div>
           </Card>
 
           {/* Bill to / Ship to */}
-          <div className="grid min-w-0 grid-cols-1 gap-4 2xl:grid-cols-2">
+          <div className="min-w-0 space-y-4">
             {/* Details of Buyer | Billed to (MANDATORY) */}
             <Card
               icon={UserRound}
@@ -851,7 +973,7 @@ Branch: ${bank.branchCode || ""}`;
                   />
                 </Field>
 
-                <Field label="Email" required>
+                <Field label="Email">
                   <input
                     type="email"
                     value={formData.email || ""}
@@ -925,7 +1047,7 @@ Branch: ${bank.branchCode || ""}`;
                     />
                   </Field>
 
-                  <Field label="Address (Ship To)" required className="sm:col-span-2">
+                  <Field label="Address (Ship To)" className="sm:col-span-2">
                     <SearchableSelect
                       value={formData.shipToId}
                       onChange={(e) => setFormData({ ...formData, shipToId: e.target.value })}
@@ -1082,9 +1204,9 @@ Branch: ${bank.branchCode || ""}`;
             title={
               <span className="inline-flex items-center gap-1.5">
                 Line items
-                {formData.items.length > 0 && (
+                {formData.items.some((it: any) => !isBlankItem(it)) && (
                   <span className="rounded-full bg-emerald-50 px-1.5 text-[11px] font-semibold tabular-nums text-emerald-700 ring-1 ring-inset ring-emerald-600/15">
-                    {formData.items.length}
+                    {formData.items.filter((it: any) => !isBlankItem(it)).length}
                   </span>
                 )}
               </span>
@@ -1118,6 +1240,11 @@ Branch: ${bank.branchCode || ""}`;
               </div>
             ) : (
               <div className="overflow-x-auto">
+                <datalist id="so-completed-wos">
+                  {soWorkOrders.map((wo: any) => (
+                    <option key={wo.workOrderNo} value={wo.workOrderNo}>{wo.description}</option>
+                  ))}
+                </datalist>
                 <table className="w-full min-w-[900px] table-fixed text-left text-[13px]">
                   <colgroup>
                     <col className="w-9" />
@@ -1162,6 +1289,8 @@ Branch: ${bank.branchCode || ""}`;
                             title={item.workOrderNo || ""}
                             className={`${inputSmClass} font-mono text-[12px]`}
                             placeholder="WO No"
+                            list={soWorkOrders.length > 0 ? "so-completed-wos" : undefined}
+                            autoComplete="off"
                           />
                         </td>
                         <td className="px-1.5 py-1.5">
@@ -1272,7 +1401,7 @@ Branch: ${bank.branchCode || ""}`;
                   <tfoot>
                     <tr className="border-t border-slate-200 bg-slate-50/70 text-xs">
                       <td colSpan={4} className="px-3 py-2 text-slate-500">
-                        {formData.items.length} line{formData.items.length === 1 ? "" : "s"}
+                        {formData.items.filter((it: any) => !isBlankItem(it)).length} line{formData.items.filter((it: any) => !isBlankItem(it)).length === 1 ? "" : "s"}
                       </td>
                       <td className="px-1.5 py-2 text-right font-semibold tabular-nums text-slate-700">{totalQty}</td>
                       <td colSpan={2} className="px-1.5 py-2 text-right text-slate-500">Taxable value</td>
@@ -1328,8 +1457,8 @@ Branch: ${bank.branchCode || ""}`;
           </Card>
         </div>
 
-        {/* Right rail */}
-        <div className="min-w-0 space-y-4 xl:sticky xl:top-28 xl:self-start">
+        {/* Payment, tax, summary, e-invoice */}
+        <div className="min-w-0 space-y-4">
           {/* Payment & currency */}
           <Card icon={Wallet} tone="blue" title="Payment & currency" description="Terms, currency and exchange rate">
             <div className="space-y-3">
@@ -1468,6 +1597,12 @@ Branch: ${bank.branchCode || ""}`;
                   <dt className="text-slate-500">Amount paid</dt>
                   <dd className="tabular-nums text-slate-800">{currencyCode} {Number(formData.amountPaid || 0).toFixed(2)}</dd>
                 </div>
+                {Number(formData.creditApplied) > 0 && (
+                  <div className="flex items-center justify-between gap-3">
+                    <dt className="text-slate-500">Credit notes applied</dt>
+                    <dd className="tabular-nums text-slate-800">{currencyCode} {Number(formData.creditApplied).toFixed(2)}</dd>
+                  </div>
+                )}
                 <div className="flex items-center justify-between gap-3">
                   <dt className="text-slate-500">Balance due</dt>
                   <dd className={`font-semibold tabular-nums ${overdue ? "text-rose-600" : "text-slate-900"}`}>
@@ -1484,8 +1619,34 @@ Branch: ${bank.branchCode || ""}`;
                   </div>
                 )}
               </dl>
+              {formData.notes?.length > 0 && (
+                <div className="mt-3 border-t border-slate-100 pt-2">
+                  <p className="mb-1 text-[11px] font-medium uppercase tracking-wide text-slate-400">Credit / debit notes</p>
+                  <ul className="space-y-1 text-[12px]">
+                    {formData.notes.map((n: any) => (
+                      <li key={n.id} className="flex items-center justify-between gap-2">
+                        <Link
+                          href={`/dashboard/sales/${n.invoiceType === "Credit Note" ? "credit-note" : "debit-note"}/form?id=${n.id}`}
+                          className="truncate font-mono text-indigo-600 hover:underline"
+                        >
+                          {n.invoiceNo}
+                        </Link>
+                        <span className="shrink-0 text-slate-500">
+                          {n.invoiceType === "Credit Note" ? "CN" : "DN"} · {n.status} ·{" "}
+                          <span className="tabular-nums text-slate-700">
+                            {n.invoiceType === "Credit Note" ? "−" : "+"}
+                            {Number(n.amountAfterTax).toFixed(2)}
+                          </span>
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
               {isDraft && (
-                <p className="mt-2 text-[11px] text-slate-400">Balance is reset to the invoice total each time a draft is saved.</p>
+                <p className="mt-2 text-[11px] text-slate-400">
+                  Balance is reset to the invoice total, less receipts and applied credit notes, each time a draft is saved.
+                </p>
               )}
             </Card>
           )}

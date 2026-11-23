@@ -3,7 +3,8 @@
 import React, { useState, useEffect, useTransition } from "react";
 import { useRouter, useParams } from "next/navigation";
 import Link from "next/link";
-import { updateProcessProfileAction, getProcessProfileByIdAction } from "../../actions";
+import { SearchableSelect } from "@/components/SearchableSelect";
+import { updateProcessProfileAction, getProcessProfileByIdAction, getMainProcessesAction } from "../../actions";
 
 export default function EditProcessProfilePage() {
   const params = useParams();
@@ -15,14 +16,21 @@ export default function EditProcessProfilePage() {
   
   const [isLoading, setIsLoading] = useState(true);
   const [profile, setProfile] = useState<any>(null);
+  const [mainProcesses, setMainProcesses] = useState<{ id: string; process: string }[]>([]);
 
   useEffect(() => {
     if (!id) return;
     async function load() {
       setIsLoading(true);
-      const res = await getProcessProfileByIdAction(id);
+      const [res, mpRes] = await Promise.all([getProcessProfileByIdAction(id), getMainProcessesAction()]);
       if (res.success && res.data) {
         setProfile(res.data);
+        const list: { id: string; process: string }[] = mpRes.success && mpRes.data ? mpRes.data : [];
+        // Keep the current main process selectable even if it has since been deactivated.
+        if (res.data.mainProcess && !list.some((m) => m.id === res.data.mainProcessId)) {
+          list.unshift({ id: res.data.mainProcessId, process: res.data.mainProcess.process });
+        }
+        setMainProcesses(list);
       } else {
         setErrorMsg(res.error || "Failed to load process profile");
       }
@@ -97,29 +105,36 @@ export default function EditProcessProfilePage() {
         <form onSubmit={handleSubmit} className="p-6 space-y-6">
           <div className="space-y-4">
             <div>
-              <label className="block text-sm font-bold text-blue-900 mb-1.5">
-                Main Process
+              <label htmlFor="mainProcessId" className="block text-sm font-bold text-blue-900 mb-1.5">
+                Main Process <span className="text-rose-500">*</span>
               </label>
-              <input
-                type="text"
-                disabled
-                value={profile.mainProcess?.process || ""}
-                className="w-full rounded-lg border border-blue-200 bg-gray-100 px-4 py-2.5 text-sm text-gray-500 outline-none cursor-not-allowed"
-              />
-              <p className="text-xs text-blue-400 mt-1">Once saved, this field cannot be changed.</p>
+              <SearchableSelect
+                id="mainProcessId"
+                name="mainProcessId"
+                required
+                defaultValue={profile.mainProcessId}
+                className="w-full rounded-lg border border-blue-200 bg-white px-4 py-2.5 text-sm text-blue-900 outline-none focus:border-cyan-500 focus:ring-2 focus:ring-cyan-500/20 transition-all"
+              >
+                <option value="">Select a main process</option>
+                {mainProcesses.map((mp) => (
+                  <option key={mp.id} value={mp.id}>{mp.process}</option>
+                ))}
+              </SearchableSelect>
             </div>
 
             <div>
-              <label className="block text-sm font-bold text-blue-900 mb-1.5">
-                Routing Process
+              <label htmlFor="routingProcess" className="block text-sm font-bold text-blue-900 mb-1.5">
+                Routing Process <span className="text-rose-500">*</span>
               </label>
               <input
                 type="text"
-                disabled
-                value={profile.routingProcess || ""}
-                className="w-full rounded-lg border border-blue-200 bg-gray-100 px-4 py-2.5 text-sm text-gray-500 outline-none cursor-not-allowed"
+                id="routingProcess"
+                name="routingProcess"
+                required
+                defaultValue={profile.routingProcess || ""}
+                className="w-full rounded-lg border border-blue-200 bg-white px-4 py-2.5 text-sm text-blue-900 outline-none focus:border-cyan-500 focus:ring-2 focus:ring-cyan-500/20 transition-all"
               />
-              <p className="text-xs text-blue-400 mt-1">Once saved, this field cannot be changed.</p>
+              <p className="text-xs text-blue-400 mt-1">Changes apply everywhere this process is used.</p>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 border border-blue-100 p-4 rounded-xl bg-blue-50/50">

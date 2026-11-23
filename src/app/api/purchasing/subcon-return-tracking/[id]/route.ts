@@ -2,6 +2,8 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { Prisma } from "@/generated/prisma";
 import { assertRejectWithinReturned, assertReturnWithinSrf, RejectQtyError, ReturnQtyError } from "@/lib/subcon-reject";
+import { recomputeRoutingSubconReceivedForSrf } from "@/lib/subcon-receipt";
+import { recomputePoReceiveStatus } from "@/lib/po-receive-status";
 
 export async function GET(
   request: Request,
@@ -124,31 +126,10 @@ export async function PUT(
             data: { receiveStatus },
           });
 
-          // Check for Routing Process fullyReceived
-          if (receiveStatus === "Fully Received") {
-            const srfWithPOItem = await tx.subconRequestForm.findUnique({
-              where: { id: existingSrt.subconRequestFormId },
-              include: { purchaseOrderItem: true },
-            });
-            if (srfWithPOItem?.purchaseOrderItem?.woRoutingProcessId) {
-               await tx.routingProcess.update({
-                  where: { id: srfWithPOItem.purchaseOrderItem.woRoutingProcessId },
-                  data: { fullyReceived: true }
-               });
-            }
-          } else {
-             // If we voided and it's no longer fully received
-             const srfWithPOItem = await tx.subconRequestForm.findUnique({
-              where: { id: existingSrt.subconRequestFormId },
-              include: { purchaseOrderItem: true },
-            });
-            if (srfWithPOItem?.purchaseOrderItem?.woRoutingProcessId) {
-               await tx.routingProcess.update({
-                  where: { id: srfWithPOItem.purchaseOrderItem.woRoutingProcessId },
-                  data: { fullyReceived: false }
-               });
-            }
-          }
+          // The routing process is fully received only once every PO-Subcon line
+          // for it is returned — not when this one SRF is.
+          await recomputeRoutingSubconReceivedForSrf(tx, existingSrt.subconRequestFormId);
+          await recomputePoReceiveStatus(tx, srt.purchaseOrderId);
         }
       }
 

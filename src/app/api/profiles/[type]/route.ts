@@ -4,6 +4,7 @@ import {
   createProfileItem,
   updateProfileItem,
   toggleProfileItemStatus,
+  voidProfileItem,
   deleteProfileItem,
   PROFILE_REGISTRY,
 } from "@/lib/profiles";
@@ -113,7 +114,9 @@ export async function PATCH(
       );
     }
 
-    const updatedItem = await toggleProfileItemStatus(type, id);
+    // { id } toggles Active/Inactive; { id, status: "Void" } voids the record.
+    const updatedItem =
+      body.status === "Void" ? await voidProfileItem(type, id) : await toggleProfileItemStatus(type, id);
     return NextResponse.json(updatedItem);
   } catch (error: any) {
     console.error(error);
@@ -132,6 +135,12 @@ export async function DELETE(
     const { type } = await params;
     const errorRes = validateType(type);
     if (errorRes) return errorRes;
+    if (PROFILE_REGISTRY[type].voidOnly) {
+      return NextResponse.json(
+        { error: `${PROFILE_REGISTRY[type].displayName} records cannot be deleted; void them instead.` },
+        { status: 405 }
+      );
+    }
 
     const body = await request.json();
     const { id } = body;

@@ -237,7 +237,7 @@ export default function TerminalClient({ support, loggedInEmployee, initialSessi
   const maxAllowedQty = Math.max(0, targetQty - previouslyCompleted);
   const remainingQty = Math.max(0, maxAllowedQty - (Number(producedCount) || 0));
 
-  // One tap starts a session for the signed-in operator; the server re-checks sequence, role and identity.
+  // One tap starts a session for the signed-in operator; the server re-checks sequence, designation and identity.
   async function handleStartAvailable(s: any) {
     if (!loggedInEmployee?.id || loggedInEmployee.code === "UNLINKED_USER") {
       hotToast.error("Your account is not linked to an employee, so it cannot start sessions.");

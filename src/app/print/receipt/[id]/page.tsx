@@ -1,4 +1,5 @@
 import { prisma } from "@/lib/prisma";
+import { getPrintSetting } from "@/lib/print-settings";
 import { notFound } from "next/navigation";
 import PrintToolbar from "@/app/print/PrintToolbar";
 
@@ -33,7 +34,7 @@ export default async function PrintReceiptPage(
   if (!receipt) notFound();
 
   const company = receipt.company || await prisma.companyProfile.findFirst({ where: { status: "Active" } });
-  const settings = await prisma.generalSetting.findFirst();
+  const settings = await getPrintSetting("finance");
   
   const gstRegistrationNo = company?.gstRegistrationNo || "";
   const companyAddress = company?.address || "";
@@ -183,7 +184,7 @@ export default async function PrintReceiptPage(
               <img 
                 src={settings.signatureUrl.startsWith("/uploads") ? `/api${settings.signatureUrl}` : settings.signatureUrl} 
                 alt="Signature" 
-                style={{ maxHeight: "40px", marginBottom: "4px" }} 
+                style={{ maxHeight: `${settings.signatureHeight ?? 40}px`, marginBottom: "4px" }} 
               />
             ) : (
               <><br/><br/><br/></>

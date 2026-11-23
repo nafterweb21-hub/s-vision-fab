@@ -1,4 +1,5 @@
 "use client";
+import { workOrderHref } from "@/lib/work-order-url";
 
 import React, { useMemo, useState } from "react";
 import Link from "next/link";
@@ -20,9 +21,45 @@ export type WorkOrderRow = {
   producedQty: number;
   rejectedQty: number;
   totalQty: number;
+  routing: RoutingStep[];
 };
 
+export type RoutingStep = { sn: string; name: string; status: string };
+
 const woTone = (s: string): Tone => WO_STATUS_TONE[s] ?? "slate";
+
+/** Compact routing summary: one coloured segment per step, plus the step currently in play. */
+function RoutingStatus({ steps }: { steps: RoutingStep[] }) {
+  if (steps.length === 0) return <span className="text-xs text-slate-400">No routing</span>;
+  const done = steps.filter((s) => s.status === "Completed").length;
+  // Current = first step not yet completed (prefer one that has actually started).
+  const pending = steps.filter((s) => s.status !== "Completed");
+  const current = pending.find((s) => s.status !== "New") ?? pending[0];
+  return (
+    <div className="min-w-[150px]">
+      <div className="flex gap-0.5" aria-label={`${done} of ${steps.length} routing steps completed`}>
+        {steps.map((s, i) => (
+          <span
+            key={`${s.sn}-${i}`}
+            title={`${s.sn}. ${s.name} — ${s.status}`}
+            className={`h-1.5 flex-1 rounded-full ${s.status === "New" ? "bg-slate-200" : TONES[woTone(s.status)].bar}`}
+          />
+        ))}
+      </div>
+      <div className="mt-1 flex items-baseline justify-between gap-2 text-[11px]">
+        {current ? (
+          <span className="truncate text-slate-600" title={`${current.name} — ${current.status}`}>
+            <span className="font-medium text-slate-800">{current.name}</span>
+            <span className={`ml-1 ${TONES[woTone(current.status)].text}`}>· {current.status}</span>
+          </span>
+        ) : (
+          <span className="font-medium text-emerald-600">All steps done</span>
+        )}
+        <span className="shrink-0 tabular-nums text-slate-400">{done}/{steps.length}</span>
+      </div>
+    </div>
+  );
+}
 
 /** Status tiles, in workflow order. Statuses outside this list still show under "All". */
 const TILES = ["All", "Draft", "Proceed", "WIP", "Pending for QC", "Rejected", "Completed"] as const;
@@ -212,6 +249,7 @@ export default function WorkOrderList({
                   <th className="hidden px-3 py-2 font-medium lg:table-cell">Job</th>
                   <th className="hidden px-3 py-2 font-medium md:table-cell">Delivery</th>
                   <th className="hidden w-44 px-3 py-2 font-medium sm:table-cell">Progress</th>
+                  <th className="hidden w-56 px-3 py-2 font-medium md:table-cell">Routing</th>
                   <th className="px-3 py-2 font-medium">Status</th>
                   <th className="px-4 py-2 text-right font-medium">Action</th>
                 </tr>
@@ -221,7 +259,7 @@ export default function WorkOrderList({
                   const rejected = wo.status === "Rejected";
                   const overdue = isOverdue(wo);
                   const pct = wo.totalQty > 0 ? Math.min(100, (wo.producedQty / wo.totalQty) * 100) : 0;
-                  const href = `/dashboard/production/work-order/${wo.workOrderNo}`;
+                  const href = workOrderHref(wo.workOrderNo);
                   return (
                     <tr
                       key={wo.workOrderNo}
@@ -268,6 +306,9 @@ export default function WorkOrderList({
                           <div className={`h-full rounded-full ${pct >= 100 ? "bg-emerald-500" : "bg-indigo-500"}`} style={{ width: `${pct}%` }} />
                         </div>
                         {wo.rejectedQty > 0 && <p className="mt-0.5 text-[11px] font-medium text-rose-600">{wo.rejectedQty} rejected</p>}
+                      </td>
+                      <td className="hidden max-w-[240px] px-3 py-2 md:table-cell">
+                        <RoutingStatus steps={wo.routing} />
                       </td>
                       <td className="px-3 py-2">
                         <StatusBadge status={wo.status} tone={woTone(wo.status)} label={rejected ? "QC Rejected" : wo.status} />

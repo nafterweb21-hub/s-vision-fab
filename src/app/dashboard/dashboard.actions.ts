@@ -1,6 +1,7 @@
 "use server";
 
 import { prisma } from "@/lib/prisma";
+import { PoReceiveStatus } from "@/lib/po-receive-status";
 
 export async function getDashboardMetrics() {
   try {
@@ -32,15 +33,15 @@ export async function getDashboardMetrics() {
     // 3. POs Awaiting Delivery
     const posAwaitingDeliveryCount = await prisma.purchaseOrder.count({
       where: {
-        status: { notIn: ["Draft", "Cancelled"] },
-        receiveStatus: { notIn: ["FULLY_RECEIVED"] },
+        status: "Issued",
+        receiveStatus: { not: PoReceiveStatus.Full },
       },
     });
 
     const overduePosCount = await prisma.purchaseOrder.count({
       where: {
-        status: { notIn: ["Draft", "Cancelled"] },
-        receiveStatus: { notIn: ["FULLY_RECEIVED"] },
+        status: "Issued",
+        receiveStatus: { not: PoReceiveStatus.Full },
         items: {
           some: {
             deliveryDate: {

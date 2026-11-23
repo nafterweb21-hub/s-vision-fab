@@ -10,13 +10,13 @@
 //      after it is "locked" (future) and hidden from everyone. Already-completed
 //      processes are neither locked nor available.
 //
-//   2. ROLE gate — each Main Process may be restricted to one or more roles.
-//      An operator may only see/run a process whose Main Process allows their
-//      role. A Main Process with NO roles configured is open to everyone
-//      (backward compatible — restriction only applies once roles are assigned).
+//   2. DESIGNATION gate — each sub process (ProcessProfile) may be restricted to one
+//      or more designations. An operator may only see/run a process that allows
+//      their designation (Employee.designation, matched by name). A process with
+//      NO designations configured is open to everyone.
 //
-// A process is VISIBLE in the scan-in dropdown when the operator's role is
-// permitted AND the process is either the current step or already completed.
+// A process is VISIBLE in the scan-in dropdown when the operator's designation is
+// permitted AND the process is the current step.
 // ──────────────────────────────────────────────────────────────────────────────
 
 export type GateRow = {
@@ -25,8 +25,8 @@ export type GateRow = {
   sequence: number;
   status: string;
   mainProcessId: string | null;
-  /** Role ids allowed on this row's Main Process. Empty = open to all. */
-  allowedRoleIds: string[];
+  /** Designation names allowed on this row's sub process. Empty = open to all. */
+  allowedDesignations: string[];
   /**
    * Stage QC: false while this (completed) step still awaits QC approval on a work order with
    * Stage QC ON. Such a step holds the serial front, so the next step stays locked. Omitted = cleared.
@@ -38,7 +38,7 @@ export type GatedRow = GateRow & {
   completed: boolean;
   available: boolean; // the single current step (serial front)
   locked: boolean; // a future step, blocked until earlier ones complete
-  permitted: boolean; // operator's role may run this process
+  permitted: boolean; // operator's designation may run this process
   visible: boolean; // should appear in the scan-in dropdown for this operator
   awaitingQc: boolean; // completed, but Stage QC has not approved it yet (blocks the next step)
 };
@@ -62,17 +62,22 @@ function serialCompare(a: GateRow, b: GateRow): number {
   return a.sequence - b.sequence;
 }
 
-export function isRolePermitted(
-  allowedRoleIds: string[] | undefined,
-  roleId: string | null | undefined,
+const normDesignation = (s: string) => s.trim().toLowerCase();
+
+/** Employee.designation stores the designation's name, so the match is by name (case/space-insensitive). */
+export function isDesignationPermitted(
+  allowedDesignations: string[] | undefined,
+  designation: string | null | undefined,
 ): boolean {
-  if (!allowedRoleIds || allowedRoleIds.length === 0) return true; // unmapped = open
-  return !!roleId && allowedRoleIds.includes(roleId);
+  if (!allowedDesignations || allowedDesignations.length === 0) return true; // unmapped = open
+  if (!designation || !designation.trim()) return false;
+  const mine = normDesignation(designation);
+  return allowedDesignations.some((d) => normDesignation(d) === mine);
 }
 
 export function computeGating(
   rows: GateRow[],
-  roleId: string | null | undefined,
+  designation: string | null | undefined,
 ): GatedRow[] {
   const ordered = [...rows].sort(serialCompare);
   // The current step is the earliest process (serial order) not yet completed — or completed but
@@ -84,7 +89,7 @@ export function computeGating(
     const completed = r.status === "Completed";
     const available = !completed && r.id === frontId;
     const locked = !completed && !available;
-    const permitted = isRolePermitted(r.allowedRoleIds, roleId);
+    const permitted = isDesignationPermitted(r.allowedDesignations, designation);
     const visible = permitted && available;
     const awaitingQc = completed && r.qcCleared === false;
     return { ...r, completed, available, locked, permitted, visible, awaitingQc };

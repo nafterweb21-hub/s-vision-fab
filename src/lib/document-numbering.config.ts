@@ -70,7 +70,21 @@ export const DOC_TYPES = [
     label: 'Invoice',
     group: 'Sales',
     scope: 'COMPANY',
-    description: 'Customer invoices, credit notes and debit notes.',
+    description: 'Customer invoices.',
+  },
+  {
+    code: 'CREDIT_NOTE',
+    label: 'Credit Note',
+    group: 'Sales',
+    scope: 'COMPANY',
+    description: 'Credits issued against a customer invoice.',
+  },
+  {
+    code: 'DEBIT_NOTE',
+    label: 'Debit Note',
+    group: 'Sales',
+    scope: 'COMPANY',
+    description: 'Additional charges raised against a customer invoice.',
   },
   {
     code: 'RECEIPT',
@@ -155,6 +169,20 @@ export const DOC_TYPES = [
     group: 'Inventory',
     scope: 'GLOBAL',
     description: 'Material issued to a work order.',
+  },
+  {
+    code: 'JOB_WORK_INWARD',
+    label: 'Job Work Inward',
+    group: 'Inventory',
+    scope: 'GLOBAL',
+    description: 'Customer-owned material received for job work.',
+  },
+  {
+    code: 'JOB_WORK_RETURN',
+    label: 'Job Work Return',
+    group: 'Inventory',
+    scope: 'GLOBAL',
+    description: 'Customer material returned after job work.',
   },
   {
     code: 'CUSTOMER',
@@ -269,6 +297,9 @@ export const DEFAULT_FORMATS: Record<DocType, NumberFormat> = {
   },
   DELIVERY_ORDER: { prefix: 'DO', ...YEARLY_5 }, // DO2600001 (new)
   INVOICE: { prefix: 'INV', ...YEARLY_5, includeRevision: true }, // INV2600001-R0
+  // Notes used to draw INV numbers from the invoice counter; they have their own now.
+  CREDIT_NOTE: { prefix: 'CN', ...YEARLY_5, includeRevision: true }, // CN2600001-R0
+  DEBIT_NOTE: { prefix: 'DN', ...YEARLY_5, includeRevision: true }, // DN2600001-R0
   RECEIPT: { prefix: 'RCPT', ...YEARLY_5 }, // RCPT2600001
   PURCHASE_REQUISITION: { prefix: 'PR', ...YEARLY_5 }, // PR2600001
   PURCHASE_ORDER: { prefix: 'PO', ...YEARLY_5 }, // PO2600001
@@ -290,6 +321,8 @@ export const DEFAULT_FORMATS: Record<DocType, NumberFormat> = {
   },
   CERTIFICATE_OF_CONFORMITY: { prefix: 'COC', ...YEARLY_5 }, // COC2600001
   MATERIAL_CONSUMPTION: { prefix: 'MC', ...YEARLY_5 }, // MC2600001
+  JOB_WORK_INWARD: { prefix: 'JWI', ...YEARLY_5 }, // JWI2600001
+  JOB_WORK_RETURN: { prefix: 'JWR', ...YEARLY_5 }, // JWR2600001
   CUSTOMER: {
     prefix: 'CUST',
     periodFormat: 'NONE',

@@ -8,7 +8,7 @@ import { computeGstBreakup, invoiceGstContext, invoiceGrandTotal } from "@/lib/g
 import { balanceDueAfterRecalc, invoicePaymentStatus } from "@/lib/invoice-payment";
 import { invoiceDocLabel, invoiceReviseBlockReason, invoiceVoidBlockReason } from "./inv-status";
 import type { GstBreakup } from "@/lib/gst";
-import { RecordStatus } from "@/lib/status";
+import { ProductionStatus, RecordStatus } from "@/lib/status";
 import {
   collectEInvoiceIssues,
   prepareEInvoicePayload,
@@ -16,6 +16,9 @@ import {
   cancelIrn,
   IrpError,
 } from "@/lib/einvoice";
+
+/** Credit / debit notes that still count against an invoice (not void, not superseded). */
+const ACTIVE_NOTES = { status: { notIn: ["Void", "Old Version"] } };
 
 function formatUserFriendlyError(error: any): string {
   const msg = error?.message || String(error);
@@ -125,7 +128,7 @@ export async function getInvoices() {
       include: {
         customer: { select: { customerName: true } },
         currency: { select: { code: true } },
-        _count: { select: { receipts: { where: { status: { not: "Void" } } } } },
+        _count: { select: { receipts: { where: { status: { not: "Void" } } }, notes: { where: ACTIVE_NOTES } } },
       },
     });
     return { success: true, data: JSON.parse(JSON.stringify(invoices)) };
@@ -148,7 +151,13 @@ export async function getInvoice(id: string) {
         currency: true,
         taxType: true,
         preparedBy: true,
-        _count: { select: { receipts: { where: { status: { not: "Void" } } } } },
+        salesOrder: { select: { id: true, orderNo: true } },
+        _count: { select: { receipts: { where: { status: { not: "Void" } } }, notes: { where: ACTIVE_NOTES } } },
+        notes: {
+          where: ACTIVE_NOTES,
+          orderBy: { invoiceDate: "asc" },
+          select: { id: true, invoiceNo: true, invoiceType: true, invoiceDate: true, status: true, amountAfterTax: true, creditApplied: true },
+        },
         items: {
           orderBy: { lineNo: "asc" },
           include: {
@@ -201,7 +210,9 @@ export async function getInvoiceFormData() {
 
 export async function getPendingDOs(customerId: string, currentInvoiceId?: string) {
   try {
-    // Fetch DOs for this customer that are 'Submitted' and not yet linked to another active Invoice
+    // Fetch DOs for this customer that are 'Submitted' and not yet linked to another active
+    // customer invoice. Links from credit / debit notes (legacy) do not count: a note adjusts
+    // an invoice, it does not bill the delivery.
     const dos = await prisma.deliveryOrder.findMany({
       where: {
         customerId,
@@ -211,6 +222,7 @@ export async function getPendingDOs(customerId: string, currentInvoiceId?: strin
             invoiceLinks: {
               none: {
                 invoice: {
+                  invoiceType: "Customer Invoice",
                   status: { notIn: ["Void", "Old Version"] },
                 },
               },
@@ -318,6 +330,77 @@ export async function getDOItemsForInvoice(doIds: string[]) {
   }
 }
 
+/** Sales Orders a customer's invoice may reference (anything not voided or superseded). */
+export async function getSalesOrdersForInvoice(customerId: string) {
+  try {
+    const orders = await prisma.salesOrder.findMany({
+      where: { customerId, status: { notIn: ["Void", "Old Version"] } },
+      orderBy: { date: "desc" },
+      select: { id: true, orderNo: true, status: true },
+    });
+    return { success: true, data: orders };
+  } catch (error: any) {
+    return { success: false, error: error.message };
+  }
+}
+
+/**
+ * Completed Work Orders raised against a Sales Order (linked through its item
+ * batches), with the SO line's part / price / UOM / tax so an invoice line can
+ * be pre-filled when one is picked.
+ */
+export async function getCompletedWorkOrdersForSO(salesOrderId: string) {
+  try {
+    const so = await prisma.salesOrder.findUnique({
+      where: { id: salesOrderId },
+      select: {
+        taxTypeId: true,
+        taxRate: true,
+        items: {
+          select: {
+            unitPrice: true,
+            uomId: true,
+            part: { select: { partNo: true, description: true } },
+            batches: { select: { workOrderNo: true } },
+          },
+        },
+      },
+    });
+    if (!so) return { success: true, data: [] };
+
+    const soLineByWo = new Map<string, (typeof so.items)[number]>();
+    for (const item of so.items) {
+      for (const b of item.batches) {
+        const wo = b.workOrderNo?.trim();
+        if (wo && !soLineByWo.has(wo)) soLineByWo.set(wo, item);
+      }
+    }
+    if (soLineByWo.size === 0) return { success: true, data: [] };
+
+    const workOrders = await prisma.workOrder.findMany({
+      where: { workOrderNo: { in: [...soLineByWo.keys()] }, status: ProductionStatus.Completed },
+      orderBy: { workOrderNo: "asc" },
+      select: { workOrderNo: true, jobDescription: true, partName: true, quantity: true, finalApprovedQty: true },
+    });
+
+    const data = workOrders.map((wo) => {
+      const line = soLineByWo.get(wo.workOrderNo)!;
+      return {
+        workOrderNo: wo.workOrderNo,
+        description: wo.jobDescription || line.part?.description || line.part?.partNo || wo.partName || "",
+        quantity: Number(wo.finalApprovedQty ?? wo.quantity ?? 0),
+        unitPrice: Number(line.unitPrice || 0),
+        uomId: line.uomId || "",
+        taxTypeId: so.taxTypeId || "",
+        taxRate: Number(so.taxRate || 0),
+      };
+    });
+    return { success: true, data };
+  } catch (error: any) {
+    return { success: false, error: error.message };
+  }
+}
+
 export async function createInvoice(data: any) {
   try {
     // Calculate Due Date based on Payment Term
@@ -386,6 +469,7 @@ export async function createInvoice(data: any) {
           preparedById: data.preparedById,
           poNo: data.poNo || null,
           vehicleNumber: data.vehicleNumber || null,
+          salesOrderId: data.salesOrderId || null,
           status: "Draft",
           supplyType: breakup.supplyType,
           cgstAmount: breakup.totals.cgst,
@@ -434,11 +518,11 @@ export async function updateInvoice(id: string, data: any) {
     const finalRoundOff = Number(data.roundOff || 0);
     const finalAmountAfterTax = invoiceGrandTotal(finalAmountBeforeTax, finalTaxAmount, finalRoundOff);
 
-    // Keep what was already received (a revised draft carries its predecessor's
-    // payments): balance = new total - amount paid.
-    const existing = await prisma.invoice.findUnique({ where: { id }, select: { amountPaid: true } });
+    // Keep what was already received and credited (a revised draft carries its
+    // predecessor's payments and credit notes): balance = total - paid - credited.
+    const existing = await prisma.invoice.findUnique({ where: { id }, select: { amountPaid: true, creditApplied: true } });
     if (!existing) throw new Error("Invoice not found");
-    const balance = balanceDueAfterRecalc(finalAmountAfterTax, existing.amountPaid);
+    const balance = balanceDueAfterRecalc(finalAmountAfterTax, existing.amountPaid, "invoice", existing.creditApplied);
     if (!balance.ok) throw new Error(balance.error);
 
     const invoice = await prisma.invoice.update({
@@ -475,6 +559,7 @@ export async function updateInvoice(id: string, data: any) {
         preparedById: data.preparedById,
         poNo: data.poNo || null,
         vehicleNumber: data.vehicleNumber || null,
+        salesOrderId: data.salesOrderId || null,
         supplyType: breakup.supplyType,
         cgstAmount: breakup.totals.cgst,
         sgstAmount: breakup.totals.sgst,
@@ -503,11 +588,11 @@ export async function submitInvoice(id: string) {
   try {
     const existing = await prisma.invoice.findUnique({
       where: { id },
-      select: { amountPaid: true, balanceDue: true },
+      select: { amountPaid: true, balanceDue: true, creditApplied: true },
     });
     if (!existing) throw new Error("Invoice not found");
-    // "Submitted" unless payments were carried over from a previous revision.
-    const status = invoicePaymentStatus(existing.amountPaid, existing.balanceDue);
+    // "Submitted" unless payments / credit were carried over from a previous revision.
+    const status = invoicePaymentStatus(existing.amountPaid, existing.balanceDue, existing.creditApplied);
     await prisma.invoice.update({
       where: { id },
       data: { status },
@@ -521,21 +606,22 @@ export async function submitInvoice(id: string) {
 
 export async function voidInvoice(id: string) {
   try {
-    const invoice = await prisma.invoice.findUnique({
-      where: { id },
-      select: { status: true, amountPaid: true, einvoiceStatus: true, irn: true },
+    // Locked like receipts / credit notes do, so no credit note can be submitted against it meanwhile.
+    const blocked = await prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT "id" FROM "Invoice" WHERE "id" = ${id} FOR UPDATE`;
+      const invoice = await tx.invoice.findUnique({
+        where: { id },
+        select: { status: true, invoiceType: true, amountPaid: true, creditApplied: true, einvoiceStatus: true, irn: true },
+      });
+      if (!invoice) throw new Error("Invoice not found");
+      const activeReceipts = await tx.receipt.count({ where: { invoiceId: id, status: { not: "Void" } } });
+      const activeNotes = await tx.invoice.count({ where: { originalInvoiceId: id, ...ACTIVE_NOTES } });
+      const reason = invoiceVoidBlockReason({ ...invoice, _count: { notes: activeNotes } }, activeReceipts);
+      if (reason) return reason;
+      await tx.invoice.update({ where: { id }, data: { status: "Void" } });
+      return null;
     });
-    if (!invoice) throw new Error("Invoice not found");
-    const activeReceipts = await prisma.receipt.count({
-      where: { invoiceId: id, status: { not: "Void" } },
-    });
-    const blocked = invoiceVoidBlockReason(invoice, activeReceipts);
     if (blocked) return { success: false, error: blocked };
-
-    await prisma.invoice.update({
-      where: { id },
-      data: { status: "Void" },
-    });
     revalidatePath("/dashboard/sales/invoice");
     return { success: true };
   } catch (error: any) {
@@ -593,7 +679,7 @@ export async function reviseInvoice(id: string, data: any) {
     // are re-pointed to the new row below and amountPaid (read under the lock)
     // moves with them. The revision starts as a Draft; submitInvoice derives
     // its status from amountPaid / balanceDue (invoicePaymentStatus).
-    const balance = balanceDueAfterRecalc(finalAmountAfterTax, oldInvoice.amountPaid, invoiceDocLabel(oldInvoice.invoiceType));
+    const balance = balanceDueAfterRecalc(finalAmountAfterTax, oldInvoice.amountPaid, invoiceDocLabel(oldInvoice.invoiceType), oldInvoice.creditApplied);
     if (!balance.ok) throw new Error(balance.error);
 
     // Mark old invoice as 'Old Version'
@@ -631,6 +717,8 @@ export async function reviseInvoice(id: string, data: any) {
         taxAmount: finalTaxAmount,
         amountAfterTax: finalAmountAfterTax,
         amountPaid: oldInvoice.amountPaid,
+        // Applied credit notes carry over like payments; the notes are re-pointed below.
+        creditApplied: oldInvoice.creditApplied,
         balanceDue: balance.balanceDue,
         roundOff: finalRoundOff,
         bankDetails: data.bankDetails || null,
@@ -638,6 +726,7 @@ export async function reviseInvoice(id: string, data: any) {
         preparedById: data.preparedById,
         poNo: data.poNo || null,
         vehicleNumber: data.vehicleNumber || null,
+        salesOrderId: data.salesOrderId || null,
         status: "Draft",
         supplyType: breakup.supplyType,
         cgstAmount: breakup.totals.cgst,
@@ -659,6 +748,12 @@ export async function reviseInvoice(id: string, data: any) {
     await tx.receipt.updateMany({
       where: { invoiceId: id, status: { not: "Void" } },
       data: { invoiceId: created.id },
+    });
+    // So do its live credit / debit notes: voiding a credit note later releases
+    // its credit on this revision.
+    await tx.invoice.updateMany({
+      where: { originalInvoiceId: id, ...ACTIVE_NOTES },
+      data: { originalInvoiceId: created.id },
     });
 
     return created;

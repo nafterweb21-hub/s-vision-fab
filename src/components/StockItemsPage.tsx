@@ -5,22 +5,41 @@ import { toast as hotToast } from "react-hot-toast";
 
 import { useEffect, useState, useMemo } from "react";
 import {
-  Search,
-  Plus,
-  Power,
-  Loader2,
-  Check,
   AlertCircle,
-  X,
+  ArrowLeft,
+  ArrowUpDown,
+  Check,
   ChevronLeft,
   ChevronRight,
-  ArrowUpDown,
-  ArrowLeft,
   Edit2,
+  Eye,
+  Info,
+  Loader2,
+  Package,
+  Plus,
+  Power,
+  Search,
+  SearchX,
   Trash2,
+  Warehouse,
   type LucideIcon,
 } from "lucide-react";
 import Link from "next/link";
+import {
+  Badge,
+  Card,
+  EmptyState,
+  Field,
+  Segmented,
+  StatusBadge,
+  TONES,
+  buttonClass,
+  inputClass,
+  readOnlyClass,
+  selectTriggerClass,
+  type Tone,
+} from "@/components/form-ui";
+import { ErrorBlock, LoadingBlock } from "@/components/purchasing/DocListParts";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -40,7 +59,10 @@ interface StockItem {
   uomId: string;
   uomName: string;
   openingStock: number;
+  openingPieces: number;
   currentStock: number;
+  currentPieces: number;
+  pieceUom: string;
   reorderLevel: number;
   unitCost: number;
   supplierId: string | null;
@@ -73,10 +95,6 @@ interface Lookups {
   suppliers: LookupOption[];
 }
 
-/**
- * Tailwind scans for literal class names, so every accent variant is spelled
- * out rather than interpolated.
- */
 export interface StockItemsPageConfig {
   itemType: ItemType;
   /** "Raw Material" — singular, title case. */
@@ -94,26 +112,17 @@ export interface StockItemsPageConfig {
   showMaterialTypeAndGrade: boolean;
   codeLabel: string;
   nameLabel: string;
-  accent: {
-    iconBg: string;
-    iconText: string;
-    button: string;
-    ring: string;
-    spinner: string;
-    hoverText: string;
-    hoverBg: string;
-    pageActive: string;
-    tint: string;
-  };
+  /** Accent for the header icon and item tiles. */
+  tone: Tone;
 }
 
 type SortKey = "code_asc" | "code_desc" | "createdAt_desc" | "createdAt_asc" | "currentStock_asc";
-type StatusFilter = "All" | "Active" | "Inactive";
+type StatusFilter = "All" | "Active" | "Low" | "Inactive";
 type ViewMode = "list" | "add" | "edit" | "view";
 
 // ─── Constants ────────────────────────────────────────────────────────────────
 
-const PAGE_SIZE = 10;
+const PAGE_SIZE = 20;
 
 const SORT_OPTIONS: { value: SortKey; label: string }[] = [
   { value: "createdAt_desc",   label: "Newest First" },
@@ -149,7 +158,7 @@ function isLowStock(item: StockItem) {
 // ─── Component ────────────────────────────────────────────────────────────────
 
 export function StockItemsPage({ config }: { config: StockItemsPageConfig }) {
-  const { accent, icon: Icon } = config;
+  const { tone, icon: Icon } = config;
 
   // ── Data state ──
   const [items, setItems]       = useState<StockItem[]>([]);
@@ -181,6 +190,7 @@ export function StockItemsPage({ config }: { config: StockItemsPageConfig }) {
   const [formGrade, setFormGrade]                         = useState("");
   const [formUomId, setFormUomId]                         = useState("");
   const [formOpeningStock, setFormOpeningStock]           = useState("0");
+  const [formOpeningPieces, setFormOpeningPieces]         = useState("0");
   const [formReorderLevel, setFormReorderLevel]           = useState("0");
   const [formUnitCost, setFormUnitCost]                   = useState("0");
   const [formSupplierId, setFormSupplierId]               = useState("");
@@ -194,14 +204,12 @@ export function StockItemsPage({ config }: { config: StockItemsPageConfig }) {
   // ─────────────────────────────────────────────────────────────────────────────
 
   const fetchItems = async () => {
-    setLoading(true);
-    setErrorMsg("");
     try {
-      const res = await fetch(`${config.apiPath}?search=${encodeURIComponent(search)}`);
+      const res = await fetch(config.apiPath);
       if (!res.ok) throw new Error(`Failed to load ${config.nounPlural.toLowerCase()}`);
       const data: StockItem[] = await res.json();
       setItems(data);
-      setPage(1);
+      setErrorMsg("");
     } catch (e: unknown) {
       setErrorMsg(e instanceof Error ? e.message : `Failed to load ${config.nounPlural.toLowerCase()}`);
     } finally {
@@ -223,7 +231,7 @@ export function StockItemsPage({ config }: { config: StockItemsPageConfig }) {
     // eslint-disable-next-line react-hooks/set-state-in-effect
     fetchItems();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [search]);
+  }, []);
 
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect
@@ -248,10 +256,34 @@ export function StockItemsPage({ config }: { config: StockItemsPageConfig }) {
     [lookups.materialProfiles, activeItem]
   );
 
+  /** Search and category narrow the list; the status tiles count within that. */
+  const searched = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return items.filter(
+      (i) =>
+        (categoryFilter === "All" || i.categoryId === categoryFilter) &&
+        (!q ||
+          [i.code, i.name, i.categoryName, i.materialTypeName, i.grade, i.supplierName, i.warehouse].some((v) =>
+            v?.toLowerCase().includes(q)
+          ))
+    );
+  }, [items, search, categoryFilter]);
+
+  const statusCounts = useMemo(
+    () => ({
+      All: searched.length,
+      Active: searched.filter((i) => i.status === "Active").length,
+      Low: searched.filter((i) => i.status === "Active" && isLowStock(i)).length,
+      Inactive: searched.filter((i) => i.status !== "Active").length,
+    }),
+    [searched]
+  );
+
   const filtered = useMemo(() => {
-    let list = [...items];
-    if (statusFilter !== "All") list = list.filter((i) => i.status === statusFilter);
-    if (categoryFilter !== "All") list = list.filter((i) => i.categoryId === categoryFilter);
+    let list = [...searched];
+    if (statusFilter === "Active") list = list.filter((i) => i.status === "Active");
+    if (statusFilter === "Inactive") list = list.filter((i) => i.status !== "Active");
+    if (statusFilter === "Low") list = list.filter((i) => i.status === "Active" && isLowStock(i));
     list.sort((a, b) => {
       switch (sortKey) {
         case "code_asc":         return a.code.localeCompare(b.code);
@@ -262,7 +294,7 @@ export function StockItemsPage({ config }: { config: StockItemsPageConfig }) {
       }
     });
     return list;
-  }, [items, statusFilter, categoryFilter, sortKey]);
+  }, [searched, statusFilter, sortKey]);
 
   const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
   const pageItems  = filtered.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
@@ -291,6 +323,7 @@ export function StockItemsPage({ config }: { config: StockItemsPageConfig }) {
     setFormGrade("");
     setFormUomId("");
     setFormOpeningStock("0");
+    setFormOpeningPieces("0");
     setFormReorderLevel("0");
     setFormUnitCost("0");
     setFormSupplierId("");
@@ -314,6 +347,7 @@ export function StockItemsPage({ config }: { config: StockItemsPageConfig }) {
     setFormGrade(item.grade ?? "");
     setFormUomId(item.uomId);
     setFormOpeningStock(String(item.openingStock));
+    setFormOpeningPieces(String(item.openingPieces ?? 0));
     setFormReorderLevel(String(item.reorderLevel));
     setFormUnitCost(String(item.unitCost));
     setFormSupplierId(item.supplierId ?? "");
@@ -357,6 +391,7 @@ export function StockItemsPage({ config }: { config: StockItemsPageConfig }) {
       grade:             config.showMaterialTypeAndGrade ? formGrade.trim() || null : null,
       uomId:             formUomId,
       openingStock:      Number(formOpeningStock || 0),
+      openingPieces:     Number(formOpeningPieces || 0),
       reorderLevel:      Number(formReorderLevel || 0),
       unitCost:          Number(formUnitCost || 0),
       supplierId:        formSupplierId || null,
@@ -438,234 +473,160 @@ export function StockItemsPage({ config }: { config: StockItemsPageConfig }) {
   const isForm = viewMode === "add" || viewMode === "edit";
   const isView = viewMode === "view";
 
-  const pageHeader = (
-    <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4 pb-6 border-b border-blue-200 ">
-      <div>
-        {/* Breadcrumb */}
-        <div className="flex items-center gap-2 text-xs text-blue-400 font-semibold tracking-wider uppercase mb-1">
-          <Link href="/dashboard" className="hover:text-blue-600">Dashboard</Link>
-          <span>/</span>
-          <Link href="/dashboard/inventory" className="hover:text-blue-600">Inventory</Link>
-          <span>/</span>
-          {isForm || isView ? (
-            <>
-              <button onClick={goList} className="hover:text-blue-600">{config.nounPlural}</button>
-              <span>/</span>
-              <span className="text-blue-500">
-                {viewMode === "add" ? `Add ${config.noun}` : viewMode === "edit" ? `Edit ${config.noun}` : `View ${config.noun}`}
-              </span>
-            </>
-          ) : (
-            <span className="text-blue-500">{config.nounPlural}</span>
-          )}
-        </div>
+  const title =
+    viewMode === "add" ? `Add ${config.noun}` : viewMode === "edit" ? `Edit ${config.noun}` : viewMode === "view" ? activeItem?.code || config.noun : config.nounPlural;
 
-        {/* Title row */}
-        <div className="flex items-center gap-3">
-          <div className={`p-2 rounded-lg ${accent.iconBg} ${accent.iconText}`}>
-            <Icon size={20} />
-          </div>
-          <div>
-            <h2 className="text-2xl font-bold tracking-tight text-blue-900">
-              {viewMode === "add" ? `Add ${config.noun}` : viewMode === "edit" ? `Edit ${config.noun}` : config.nounPlural}
-            </h2>
-            <p className="text-sm text-blue-500 mt-0.5">
-              {isForm ? "Fill in the details below and click Save." : config.subtitle}
-            </p>
-          </div>
+  const pageHeader = (
+    <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+      <div className="flex min-w-0 items-center gap-3">
+        <span className={`hidden h-10 w-10 shrink-0 items-center justify-center rounded-xl ring-1 ring-inset sm:inline-flex ${TONES[tone].tile}`}>
+          <Icon size={18} />
+        </span>
+        <div className="min-w-0">
+          <nav className="mb-0.5 flex items-center gap-1 text-[11px] text-slate-400">
+            <Link href="/dashboard" className="hover:text-slate-600">Dashboard</Link>
+            <span>/</span>
+            <Link href="/dashboard/inventory" className="hover:text-slate-600">Inventory</Link>
+            <span>/</span>
+            {isForm || isView ? (
+              <>
+                <button type="button" onClick={goList} className="hover:text-slate-600">{config.nounPlural}</button>
+                <span>/</span>
+                <span className="text-slate-500">{viewMode === "add" ? "New" : viewMode === "edit" ? "Edit" : "View"}</span>
+              </>
+            ) : (
+              <span className="text-slate-500">{config.nounPlural}</span>
+            )}
+          </nav>
+          <h1 className="truncate text-lg font-semibold leading-tight text-slate-900">{title}</h1>
+          <p className="text-xs text-slate-500">
+            {isForm ? "Fill in the details below and save." : isView ? activeItem?.name : config.subtitle}
+          </p>
         </div>
       </div>
 
-      {/* Right-side action */}
-      {viewMode === "list" && (
-        <button
-          id={`btn-add-${config.idPrefix}`}
-          onClick={goAdd}
-          className={`inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-semibold text-white ${accent.button} rounded-lg shadow-md active:scale-95 transition-all duration-200 shrink-0`}
-        >
-          <Plus size={16} /> Add {config.noun}
+      {viewMode === "list" ? (
+        <button id={`btn-add-${config.idPrefix}`} type="button" onClick={goAdd} className={buttonClass("primary", "md")}>
+          <Plus size={14} /> Add {config.noun}
         </button>
-      )}
-
-      {(isForm || isView) && (
-        <button
-          onClick={goList}
-          className="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-semibold text-blue-600 bg-white border border-blue-200 rounded-lg hover:bg-blue-100 transition-colors shrink-0"
-        >
-          <ArrowLeft size={16} /> Back to List
+      ) : (
+        <button type="button" onClick={goList} className={buttonClass("secondary", "md")}>
+          <ArrowLeft size={14} /> Back to list
         </button>
       )}
     </div>
   );
 
-  const inputClass = `w-full px-3 py-2.5 text-sm bg-blue-50 border border-blue-200 rounded-lg focus:outline-none ${accent.ring} disabled:opacity-60 disabled:cursor-not-allowed transition-colors`;
-  const labelClass = "text-xs font-semibold uppercase tracking-wider text-blue-500 flex items-center gap-1";
-  const optionalTag = <span className="ml-1.5 text-[10px] font-normal normal-case text-blue-400">(optional)</span>;
+  const selectClass = `${selectTriggerClass} w-full`;
+  const lockedTag = <Badge tone="slate" className="ml-1.5 align-middle">locked</Badge>;
+  const optional = <span className="ml-1 font-normal text-slate-400">(optional)</span>;
 
   // ─────────────────────────────────────────────────────────────────────────────
   // Render — Add / Edit form (inline, no popup)
   // ─────────────────────────────────────────────────────────────────────────────
 
   if (isForm) {
+    const isEdit = viewMode === "edit";
+    const attachExisting = formMaterialSource === "existing" && viewMode === "add";
+    const uomLabel = lookups.uoms.find((u) => u.id === formUomId)?.label ?? "";
+
     return (
-      <div className="p-6 lg:p-8 space-y-6">
+      <div className="space-y-4 p-4 sm:p-6">
         {pageHeader}
 
-        <div className="bg-white border border-blue-200 rounded-xl shadow-sm overflow-hidden">
-          {/* Form header bar */}
-          <div className="px-6 py-4 border-b border-blue-100 bg-blue-50/60 flex items-center gap-3">
-            <div className={`p-1.5 rounded-lg ${accent.iconBg} ${accent.iconText}`}>
-              <Icon size={15} />
+        <form id={`${config.idPrefix}-form`} onSubmit={handleSubmit} className="space-y-4">
+          {formError && (
+            <div className="flex items-center gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-[13px] font-medium text-rose-700">
+              <AlertCircle size={14} />
+              <span>{formError}</span>
             </div>
-            <span className="font-semibold text-sm text-blue-700">{config.noun} Information</span>
-          </div>
+          )}
 
-          <form id={`${config.idPrefix}-form`} onSubmit={handleSubmit} className="p-6 space-y-6">
-            {formError && (
-              <div className="p-3 bg-rose-50 text-rose-700 text-sm font-medium rounded-lg flex items-center gap-2 border border-rose-200">
-                <AlertCircle size={15} />
-                <span>{formError}</span>
-              </div>
-            )}
-
-            {/* Material source — type a new material, or attach to an existing one */}
-            {viewMode === "add" && (
-              <div className="flex flex-wrap items-center gap-4">
-                <span className={labelClass}>Material</span>
-                {(["new", "existing"] as const).map((source) => (
-                  <label
-                    key={source}
-                    className="inline-flex items-center gap-2 text-sm font-medium text-blue-700 cursor-pointer"
-                  >
-                    <input
-                      type="radio"
-                      name={`${config.idPrefix}-material-source`}
-                      value={source}
-                      checked={formMaterialSource === source}
-                      onChange={() => setFormMaterialSource(source)}
-                      className="accent-blue-600"
-                    />
-                    {source === "new" ? "New material" : "Existing material"}
-                  </label>
-                ))}
-              </div>
-            )}
-
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-              {formMaterialSource === "existing" && viewMode === "add" ? (
+          <Card
+            icon={Icon}
+            tone={tone}
+            title="Material"
+            description={isEdit ? "Bound to its Material Profile; code, name and category are locked." : "Create a new material or attach to one already in the master."}
+            actions={
+              viewMode === "add" ? (
+                <Segmented<"new" | "existing">
+                  ariaLabel="Material source"
+                  value={formMaterialSource}
+                  onChange={setFormMaterialSource}
+                  options={[
+                    { value: "new", label: "New material" },
+                    { value: "existing", label: "Existing material" },
+                  ]}
+                />
+              ) : undefined
+            }
+          >
+            <div className="grid grid-cols-1 gap-x-4 gap-y-3 sm:grid-cols-2 lg:grid-cols-3">
+              {attachExisting ? (
                 <>
-                  {/* Attach to a material already in the master */}
-                  <div className="space-y-2 md:col-span-2">
-                    <label className={labelClass}>
-                      Material <span className="text-rose-500">*</span>
-                    </label>
+                  <Field label="Material" required htmlFor={`${config.idPrefix}-material-input`} help="Materials that already have a stock record are not listed." className="sm:col-span-2">
                     <SearchableSelect
                       id={`${config.idPrefix}-material-input`}
                       required
                       value={formMaterialProfileId}
                       onChange={(e) => setFormMaterialProfileId(e.target.value)}
-                      className={inputClass}
+                      className={selectClass}
                     >
                       <option value="">Select material...</option>
                       {availableProfiles.map((o) => (
                         <option key={o.id} value={o.id}>{o.label}</option>
                       ))}
                     </SearchableSelect>
-                    <p className="text-[11px] text-blue-400">
-                      Materials that already have a stock record are not listed.
-                    </p>
-                  </div>
-
-                  {/* Category — read through from the selected material */}
-                  <div className="space-y-2">
-                    <label className={labelClass}>Category</label>
-                    <input
-                      type="text"
-                      disabled
-                      value={selectedProfile?.categoryName ?? ""}
-                      placeholder="Select a material first"
-                      className={inputClass}
-                    />
-                  </div>
+                  </Field>
+                  <Field label="Category">
+                    <div className={readOnlyClass + " leading-8"}>{selectedProfile?.categoryName || "Select a material first"}</div>
+                  </Field>
                 </>
               ) : (
                 <>
-                  {/* Material Code */}
-                  <div className="space-y-2">
-                    <label className={labelClass}>
-                      {config.codeLabel} <span className="text-rose-500">*</span>
-                      {viewMode === "edit" && (
-                        <span className="text-[10px] text-blue-400 font-normal normal-case ml-1 bg-blue-100 px-1.5 py-0.5 rounded">
-                          locked
-                        </span>
-                      )}
-                    </label>
+                  <Field label={<>{config.codeLabel}{isEdit && lockedTag}</>} required htmlFor={`${config.idPrefix}-code-input`}>
                     <input
                       id={`${config.idPrefix}-code-input`}
                       type="text"
                       required
-                      disabled={viewMode === "edit"}
+                      disabled={isEdit}
                       value={formMaterialCode}
                       onChange={(e) => setFormMaterialCode(e.target.value)}
                       placeholder={config.itemType === "RAW_MATERIAL" ? "e.g. RM-0001" : "e.g. CN-0001"}
-                      className={inputClass}
+                      className={`${inputClass} font-mono`}
                     />
-                  </div>
-
-                  {/* Material Name */}
-                  <div className="space-y-2">
-                    <label className={labelClass}>
-                      {config.nameLabel} <span className="text-rose-500">*</span>
-                      {viewMode === "edit" && (
-                        <span className="text-[10px] text-blue-400 font-normal normal-case ml-1 bg-blue-100 px-1.5 py-0.5 rounded">
-                          locked
-                        </span>
-                      )}
-                    </label>
+                  </Field>
+                  <Field label={<>{config.nameLabel}{isEdit && lockedTag}</>} required htmlFor={`${config.idPrefix}-name-input`}>
                     <input
                       id={`${config.idPrefix}-name-input`}
                       type="text"
                       required
-                      disabled={viewMode === "edit"}
+                      disabled={isEdit}
                       value={formMaterialName}
                       onChange={(e) => setFormMaterialName(e.target.value)}
                       placeholder={config.itemType === "RAW_MATERIAL" ? "e.g. Mild Steel Plate" : "e.g. Welding Electrode 3.2mm"}
                       className={inputClass}
                     />
-                  </div>
-
-                  {/* Category */}
-                  <div className="space-y-2">
-                    <label className={labelClass}>
-                      Category <span className="text-rose-500">*</span>
-                      {viewMode === "edit" && (
-                        <span className="text-[10px] text-blue-400 font-normal normal-case ml-1 bg-blue-100 px-1.5 py-0.5 rounded">
-                          locked
-                        </span>
-                      )}
-                    </label>
+                  </Field>
+                  <Field label={<>Category{isEdit && lockedTag}</>} required htmlFor={`${config.idPrefix}-category-input`}>
                     <SearchableSelect
                       id={`${config.idPrefix}-category-input`}
                       required
-                      disabled={viewMode === "edit"}
+                      disabled={isEdit}
                       value={formCategoryId}
                       onChange={(e) => setFormCategoryId(e.target.value)}
-                      className={inputClass}
+                      className={selectClass}
                     >
                       <option value="">Select category...</option>
                       {lookups.categories.map((o) => (
                         <option key={o.id} value={o.id}>{o.label}</option>
                       ))}
                     </SearchableSelect>
-                  </div>
-
+                  </Field>
                   {viewMode === "add" && (
                     <>
                       {/* Shape — required by the Material Profile master */}
-                      <div className="space-y-2">
-                        <label className={labelClass}>
-                          Shape <span className="text-rose-500">*</span>
-                        </label>
+                      <Field label="Shape" required htmlFor={`${config.idPrefix}-shape-input`}>
                         <input
                           id={`${config.idPrefix}-shape-input`}
                           type="text"
@@ -675,11 +636,8 @@ export function StockItemsPage({ config }: { config: StockItemsPageConfig }) {
                           placeholder="e.g. PLATE, ROUND BAR"
                           className={inputClass}
                         />
-                      </div>
-
-                      {/* Size */}
-                      <div className="space-y-2">
-                        <label className={labelClass}>Size{optionalTag}</label>
+                      </Field>
+                      <Field label={<>Size{optional}</>} htmlFor={`${config.idPrefix}-size-input`}>
                         <input
                           id={`${config.idPrefix}-size-input`}
                           type="text"
@@ -688,7 +646,7 @@ export function StockItemsPage({ config }: { config: StockItemsPageConfig }) {
                           placeholder="e.g. 50MM"
                           className={inputClass}
                         />
-                      </div>
+                      </Field>
                     </>
                   )}
                 </>
@@ -696,25 +654,20 @@ export function StockItemsPage({ config }: { config: StockItemsPageConfig }) {
 
               {config.showMaterialTypeAndGrade && (
                 <>
-                  {/* Material Type */}
-                  <div className="space-y-2">
-                    <label className={labelClass}>Material Type{optionalTag}</label>
+                  <Field label={<>Material Type{optional}</>} htmlFor={`${config.idPrefix}-type-input`}>
                     <SearchableSelect
                       id={`${config.idPrefix}-type-input`}
                       value={formMaterialTypeId}
                       onChange={(e) => setFormMaterialTypeId(e.target.value)}
-                      className={inputClass}
+                      className={selectClass}
                     >
                       <option value="">Select material type...</option>
                       {lookups.materialTypes.map((o) => (
                         <option key={o.id} value={o.id}>{o.label}</option>
                       ))}
                     </SearchableSelect>
-                  </div>
-
-                  {/* Grade */}
-                  <div className="space-y-2">
-                    <label className={labelClass}>Grade{optionalTag}</label>
+                  </Field>
+                  <Field label={<>Grade{optional}</>} htmlFor={`${config.idPrefix}-grade-input`}>
                     <input
                       id={`${config.idPrefix}-grade-input`}
                       type="text"
@@ -723,89 +676,59 @@ export function StockItemsPage({ config }: { config: StockItemsPageConfig }) {
                       placeholder="e.g. S355JR"
                       className={inputClass}
                     />
-                  </div>
+                  </Field>
                 </>
               )}
+            </div>
+          </Card>
 
-              {/* UOM */}
-              <div className="space-y-2">
-                <label className={labelClass}>
-                  UOM <span className="text-rose-500">*</span>
-                </label>
+          <Card icon={Package} tone="indigo" title="Stock & cost" description="Opening stock, replenishment level and costing.">
+            <div className="grid grid-cols-1 gap-x-4 gap-y-3 sm:grid-cols-2 lg:grid-cols-4">
+              <Field label="UOM" required htmlFor={`${config.idPrefix}-uom-input`}>
                 <SearchableSelect
                   id={`${config.idPrefix}-uom-input`}
                   required
                   value={formUomId}
                   onChange={(e) => setFormUomId(e.target.value)}
-                  className={inputClass}
+                  className={selectClass}
                 >
                   <option value="">Select UOM...</option>
                   {lookups.uoms.map((o) => (
                     <option key={o.id} value={o.id}>{o.label}</option>
                   ))}
                 </SearchableSelect>
-              </div>
+              </Field>
+              <Field label="Opening Pieces" htmlFor={`${config.idPrefix}-opening-pieces-input`} help="Count in the purchase UOM (PCS, NOS…).">
+                <NumberInput id={`${config.idPrefix}-opening-pieces-input`} value={formOpeningPieces} onChange={setFormOpeningPieces} suffix={activeItem?.pieceUom || "PCS"} min="0" />
+              </Field>
+              <Field label="Opening Stock" htmlFor={`${config.idPrefix}-opening-stock-input`}>
+                <NumberInput id={`${config.idPrefix}-opening-stock-input`} value={formOpeningStock} onChange={setFormOpeningStock} suffix={uomLabel} />
+              </Field>
+              <Field label="Reorder Level" htmlFor={`${config.idPrefix}-reorder-level-input`} help="Flagged as low stock at or below this.">
+                <NumberInput id={`${config.idPrefix}-reorder-level-input`} value={formReorderLevel} onChange={setFormReorderLevel} suffix={uomLabel} min="0" />
+              </Field>
+              <Field label={config.costLabel} htmlFor={`${config.idPrefix}-cost-input`}>
+                <NumberInput id={`${config.idPrefix}-cost-input`} value={formUnitCost} onChange={setFormUnitCost} min="0" />
+              </Field>
+            </div>
+          </Card>
 
-              {/* Opening Stock */}
-              <div className="space-y-2">
-                <label className={labelClass}>Opening Stock</label>
-                <input
-                  id={`${config.idPrefix}-opening-stock-input`}
-                  type="number"
-                  step="0.01"
-                  value={formOpeningStock}
-                  onChange={(e) => setFormOpeningStock(e.target.value)}
-                  className={inputClass}
-                />
-              </div>
-
-              {/* Reorder Level */}
-              <div className="space-y-2">
-                <label className={labelClass}>Reorder Level</label>
-                <input
-                  id={`${config.idPrefix}-reorder-level-input`}
-                  type="number"
-                  step="0.01"
-                  min="0"
-                  value={formReorderLevel}
-                  onChange={(e) => setFormReorderLevel(e.target.value)}
-                  className={inputClass}
-                />
-              </div>
-
-              {/* Unit / Standard Cost */}
-              <div className="space-y-2">
-                <label className={labelClass}>{config.costLabel}</label>
-                <input
-                  id={`${config.idPrefix}-cost-input`}
-                  type="number"
-                  step="0.01"
-                  min="0"
-                  value={formUnitCost}
-                  onChange={(e) => setFormUnitCost(e.target.value)}
-                  className={inputClass}
-                />
-              </div>
-
-              {/* Supplier */}
-              <div className="space-y-2">
-                <label className={labelClass}>Supplier{optionalTag}</label>
+          <Card icon={Warehouse} tone="slate" title="Sourcing & status">
+            <div className="grid grid-cols-1 gap-x-4 gap-y-3 sm:grid-cols-2 lg:grid-cols-3">
+              <Field label={<>Supplier{optional}</>} htmlFor={`${config.idPrefix}-supplier-input`}>
                 <SearchableSelect
                   id={`${config.idPrefix}-supplier-input`}
                   value={formSupplierId}
                   onChange={(e) => setFormSupplierId(e.target.value)}
-                  className={inputClass}
+                  className={selectClass}
                 >
                   <option value="">Select supplier...</option>
                   {lookups.suppliers.map((o) => (
                     <option key={o.id} value={o.id}>{o.label}</option>
                   ))}
                 </SearchableSelect>
-              </div>
-
-              {/* Warehouse */}
-              <div className="space-y-2">
-                <label className={labelClass}>Warehouse{optionalTag}</label>
+              </Field>
+              <Field label={<>Warehouse{optional}</>} htmlFor={`${config.idPrefix}-warehouse-input`}>
                 <input
                   id={`${config.idPrefix}-warehouse-input`}
                   type="text"
@@ -814,57 +737,49 @@ export function StockItemsPage({ config }: { config: StockItemsPageConfig }) {
                   placeholder="e.g. Main Store"
                   className={inputClass}
                 />
-              </div>
-
-              {/* Status */}
-              <div className="space-y-2">
-                <label className={labelClass}>Status</label>
-                <SearchableSelect
-                  id={`${config.idPrefix}-status-input`}
+              </Field>
+              <Field label="Status">
+                <Segmented<"Active" | "Inactive">
+                  ariaLabel="Status"
+                  size="md"
                   value={formStatus}
-                  onChange={(e) => setFormStatus(e.target.value as "Active" | "Inactive")}
-                  className={inputClass}
-                >
-                  <option value="Active">Active</option>
-                  <option value="Inactive">Deactive</option>
-                </SearchableSelect>
-              </div>
+                  onChange={setFormStatus}
+                  options={[
+                    { value: "Active", label: "Active" },
+                    { value: "Inactive", label: "Deactive" },
+                  ]}
+                />
+              </Field>
             </div>
+          </Card>
 
-            {/* Derived-stock note */}
-            <div className={`p-3.5 ${accent.tint} rounded-lg text-sm leading-relaxed`}>
-              <strong>Note:</strong> Current Stock is not entered here. It is calculated as
-              Opening Stock + Goods Received − Returns − Work Order demand, the same figure
-              Inventory Summary reports.
-              {viewMode === "add" && formMaterialSource === "new" && (
-                <> Saving also adds this material to the Material Profile master.</>
+          {/* Derived-stock note */}
+          <div className="flex items-start gap-2 rounded-lg border border-sky-200 bg-sky-50/70 px-3 py-2 text-xs leading-relaxed text-sky-800">
+            <Info size={14} className="mt-0.5 shrink-0" />
+            <p>
+              Current stock is not entered here. It is calculated as Opening Stock + Goods Received − Returns − Work Order demand, the same
+              figure Inventory Summary reports.
+              {viewMode === "add" && formMaterialSource === "new" && <> Saving also adds this material to the Material Profile master.</>}
+            </p>
+          </div>
+
+          <div className="sticky bottom-2 z-10 flex items-center justify-end gap-2 rounded-xl border border-slate-200 bg-white/95 px-4 py-2.5 shadow-[0_4px_16px_rgba(15,23,42,0.08)] backdrop-blur">
+            <button type="button" onClick={goList} className={buttonClass("secondary", "md")}>
+              Cancel
+            </button>
+            <button type="submit" form={`${config.idPrefix}-form`} disabled={submitting} className={buttonClass("primary", "md")}>
+              {submitting ? (
+                <>
+                  <Loader2 size={13} className="animate-spin" /> Saving...
+                </>
+              ) : (
+                <>
+                  <Check size={13} /> {isEdit ? `Update ${config.noun}` : `Save ${config.noun}`}
+                </>
               )}
-            </div>
-
-            {/* Form action buttons */}
-            <div className="flex items-center justify-end gap-3 pt-2 border-t border-blue-100">
-              <button
-                type="button"
-                onClick={goList}
-                className="px-5 py-2.5 text-sm font-semibold text-blue-600 bg-white border border-blue-200 rounded-lg hover:bg-blue-100 transition-colors"
-              >
-                Cancel
-              </button>
-              <button
-                type="submit"
-                form={`${config.idPrefix}-form`}
-                disabled={submitting}
-                className={`px-6 py-2.5 text-sm font-semibold text-white ${accent.button} rounded-lg shadow-md active:scale-95 transition-all duration-200 disabled:opacity-50 disabled:cursor-not-allowed inline-flex items-center gap-2`}
-              >
-                {submitting ? (
-                  <><Loader2 size={14} className="animate-spin" /> Saving...</>
-                ) : (
-                  <><Check size={14} /> {viewMode === "edit" ? `Update ${config.noun}` : `Save ${config.noun}`}</>
-                )}
-              </button>
-            </div>
-          </form>
-        </div>
+            </button>
+          </div>
+        </form>
       </div>
     );
   }
@@ -874,81 +789,87 @@ export function StockItemsPage({ config }: { config: StockItemsPageConfig }) {
   // ─────────────────────────────────────────────────────────────────────────────
 
   if (isView && activeItem) {
-    const details: { label: string; value: string }[] = [
-      { label: config.codeLabel, value: activeItem.code || "—" },
+    const uom = activeItem.uomName;
+    const low = isLowStock(activeItem);
+    const details: { label: string; value: React.ReactNode }[] = [
+      { label: config.codeLabel, value: <span className="font-mono">{activeItem.code || "—"}</span> },
       { label: config.nameLabel, value: activeItem.name },
-      { label: "Category",       value: activeItem.categoryName },
+      { label: "Category", value: activeItem.categoryName || "—" },
       ...(config.showMaterialTypeAndGrade
         ? [
             { label: "Material Type", value: activeItem.materialTypeName || "—" },
-            { label: "Grade",         value: activeItem.grade || "—" },
+            { label: "Grade", value: activeItem.grade || "—" },
           ]
         : []),
-      { label: "UOM",            value: activeItem.uomName },
-      { label: "Opening Stock",  value: `${activeItem.openingStock.toFixed(2)} ${activeItem.uomName}` },
-      { label: "Current Stock",  value: `${activeItem.currentStock.toFixed(2)} ${activeItem.uomName}` },
-      { label: "Reorder Level",  value: `${activeItem.reorderLevel.toFixed(2)} ${activeItem.uomName}` },
-      { label: config.costLabel, value: `$${activeItem.unitCost.toFixed(2)}` },
-      { label: "Supplier",       value: activeItem.supplierName || "—" },
-      { label: "Warehouse",      value: activeItem.warehouse || "—" },
-      { label: "Status",         value: activeItem.status === "Active" ? "Active" : "Deactive" },
-      { label: "Created Date",   value: formatDate(activeItem.createdAt) },
-      { label: "Updated Date",   value: formatDate(activeItem.updatedAt) },
+      { label: "UOM", value: uom || "—" },
+      { label: config.costLabel, value: fmtNum(activeItem.unitCost) },
+      { label: "Supplier", value: activeItem.supplierName || "—" },
+      { label: "Warehouse", value: activeItem.warehouse || "—" },
+      { label: "Created", value: formatDate(activeItem.createdAt) },
+      { label: "Updated", value: formatDate(activeItem.updatedAt) },
+    ];
+    const pieceUom = activeItem.pieceUom;
+    const stats: { label: string; value: number; pieces?: number; tone: Tone; hint?: string }[] = [
+      { label: "Current stock", value: activeItem.currentStock, pieces: activeItem.currentPieces, tone: low ? "rose" : "emerald", hint: low ? "At or below reorder level" : undefined },
+      { label: "Opening stock", value: activeItem.openingStock, pieces: activeItem.openingPieces, tone: "slate" },
+      { label: "Reorder level", value: activeItem.reorderLevel, tone: "amber" },
     ];
 
     return (
-      <div className="p-6 lg:p-8 space-y-6">
+      <div className="space-y-4 p-4 sm:p-6">
         {pageHeader}
 
-        <div className="bg-white border border-blue-200 rounded-xl shadow-sm overflow-hidden">
-          {/* View header bar */}
-          <div className="px-6 py-4 border-b border-blue-100 bg-blue-50/60 flex items-center justify-between">
-            <div className="flex items-center gap-3">
-              <div className={`w-9 h-9 rounded-xl ${accent.iconBg} ${accent.iconText} flex items-center justify-center`}>
-                <Icon size={17} />
-              </div>
-              <div>
-                <p className="font-bold text-base text-blue-900">{activeItem.code}</p>
-                <p className="text-xs text-blue-400">{config.noun} Record — Read Only</p>
-              </div>
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+          {stats.map((st) => (
+            <div key={st.label} className="relative overflow-hidden rounded-lg border border-slate-200 bg-white px-3 py-2 pl-3.5">
+              <span className={`absolute inset-y-0 left-0 w-[3px] ${TONES[st.tone].bar}`} />
+              <p className="text-[11px] font-medium text-slate-500">{st.label}</p>
+              {pieceUom && st.pieces !== undefined ? (
+                <>
+                  <p className="text-base font-semibold tabular-nums text-slate-900">
+                    {fmtNum(st.pieces)}
+                    <span className="ml-1 text-[11px] font-normal uppercase text-slate-400">{pieceUom}</span>
+                  </p>
+                  <p className="text-xs tabular-nums text-slate-500">
+                    {fmtNum(st.value)}
+                    {uom && <span className="ml-1 text-[10px] uppercase text-slate-400">{uom}</span>}
+                  </p>
+                </>
+              ) : (
+                <p className="text-base font-semibold tabular-nums text-slate-900">
+                  {fmtNum(st.value)}
+                  {uom && <span className="ml-1 text-[11px] font-normal uppercase text-slate-400">{uom}</span>}
+                </p>
+              )}
+              {st.hint && <p className="text-[11px] text-rose-600">{st.hint}</p>}
             </div>
-            <span
-              className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold ${
-                activeItem.status === "Active" ? "bg-emerald-50 text-emerald-700" : "bg-blue-100 text-blue-600"
-              }`}
-            >
-              <span className={`w-1.5 h-1.5 rounded-full ${activeItem.status === "Active" ? "bg-emerald-500" : "bg-blue-400"}`} />
-              {activeItem.status === "Active" ? "Active" : "Deactive"}
-            </span>
-          </div>
+          ))}
+        </div>
 
-          {/* Detail grid */}
-          <div className="p-6">
-            <dl className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
-              {details.map(({ label, value }) => (
-                <div key={label} className="space-y-1">
-                  <dt className="text-[11px] font-bold uppercase tracking-wider text-blue-400">{label}</dt>
-                  <dd className="text-sm font-semibold text-blue-800">{value}</dd>
-                </div>
-              ))}
-            </dl>
-          </div>
+        <Card
+          icon={Icon}
+          tone={tone}
+          title={`${config.noun} details`}
+          description="Read only"
+          actions={<StatusBadge status={activeItem.status === "Active" ? "Active" : "Deactive"} tone={activeItem.status === "Active" ? "emerald" : "slate"} />}
+        >
+          <dl className="grid grid-cols-1 gap-x-6 gap-y-3 sm:grid-cols-2 lg:grid-cols-4">
+            {details.map(({ label, value }) => (
+              <div key={label} className="min-w-0">
+                <dt className="text-[11px] font-medium text-slate-500">{label}</dt>
+                <dd className="truncate text-[13px] font-medium text-slate-900">{value}</dd>
+              </div>
+            ))}
+          </dl>
+        </Card>
 
-          {/* View footer actions */}
-          <div className="px-6 pb-6 flex items-center gap-3">
-            <button
-              onClick={() => goEdit(activeItem)}
-              className={`inline-flex items-center gap-2 px-4 py-2.5 text-sm font-semibold text-white ${accent.button} rounded-lg shadow-md active:scale-95 transition-all duration-200`}
-            >
-              <Edit2 size={14} /> Edit {config.noun}
-            </button>
-            <button
-              onClick={goList}
-              className="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-semibold text-blue-600 bg-white border border-blue-200 rounded-lg hover:bg-blue-100 transition-colors"
-            >
-              <X size={14} /> Close
-            </button>
-          </div>
+        <div className="flex items-center gap-2">
+          <button type="button" onClick={() => goEdit(activeItem)} className={buttonClass("primary", "md")}>
+            <Edit2 size={13} /> Edit {config.noun}
+          </button>
+          <button type="button" onClick={goList} className={buttonClass("secondary", "md")}>
+            Close
+          </button>
         </div>
       </div>
     );
@@ -958,264 +879,343 @@ export function StockItemsPage({ config }: { config: StockItemsPageConfig }) {
   // Render — List view
   // ─────────────────────────────────────────────────────────────────────────────
 
-  const hasFilters = Boolean(search) || statusFilter !== "All" || categoryFilter !== "All";
+  const hasFilters = search.trim() !== "" || statusFilter !== "All" || categoryFilter !== "All";
+  const clearFilters = () => {
+    setSearch("");
+    setStatusFilter("All");
+    setCategoryFilter("All");
+    setPage(1);
+  };
+  const STATUS_TILES: { key: StatusFilter; label: string; tone: Tone; hint: string }[] = [
+    { key: "All", label: `All ${config.nounPlural.toLowerCase()}`, tone: "indigo", hint: "" },
+    { key: "Active", label: "Active", tone: "emerald", hint: "" },
+    { key: "Low", label: "Low stock", tone: "rose", hint: "Active items at or below their reorder level" },
+    { key: "Inactive", label: "Deactive", tone: "slate", hint: "" },
+  ];
+  const th = "whitespace-nowrap px-3 py-2 font-medium";
 
   return (
-    <div className="p-6 lg:p-8 space-y-6">
+    <div className="space-y-4 p-4 sm:p-6">
       {pageHeader}
 
-      {/* ── Controls Bar ── */}
-      <div className="flex flex-col sm:flex-row sm:items-center gap-3 bg-white border border-blue-200 p-4 rounded-xl shadow-sm">
-        {/* Search */}
-        <div className="flex-1 relative">
-          <Search className="absolute left-3 top-2.5 h-4 w-4 text-blue-400" />
-          <input
-            id={`${config.idPrefix}-search`}
-            type="text"
-            placeholder="Search code, name, supplier, warehouse..."
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            className={`w-full pl-9 pr-4 py-2 text-sm bg-blue-50 border border-blue-200 rounded-lg focus:outline-none ${accent.ring} transition-colors`}
-          />
-        </div>
-
-        {/* Category Filter */}
-        <div className="flex items-center gap-2">
-          <label className="text-xs font-semibold text-blue-500 uppercase tracking-wider shrink-0">Category</label>
-          <SearchableSelect
-            id={`${config.idPrefix}-category-filter`}
-            value={categoryFilter}
-            onChange={(e) => { setCategoryFilter(e.target.value); setPage(1); }}
-            className={`text-sm bg-blue-50 border border-blue-200 rounded-lg px-3 py-2 focus:outline-none ${accent.ring} text-blue-700`}
-          >
-            <option value="All">All</option>
-            {lookups.categories.map((o) => (
-              <option key={o.id} value={o.id}>{o.label}</option>
-            ))}
-          </SearchableSelect>
-        </div>
-
-        {/* Status Filter */}
-        <div className="flex items-center gap-2">
-          <label className="text-xs font-semibold text-blue-500 uppercase tracking-wider shrink-0">Status</label>
-          <SearchableSelect
-            id={`${config.idPrefix}-status-filter`}
-            value={statusFilter}
-            onChange={(e) => { setStatusFilter(e.target.value as StatusFilter); setPage(1); }}
-            className={`text-sm bg-blue-50 border border-blue-200 rounded-lg px-3 py-2 focus:outline-none ${accent.ring} text-blue-700`}
-          >
-            <option value="All">All</option>
-            <option value="Active">Active</option>
-            <option value="Inactive">Deactive</option>
-          </SearchableSelect>
-        </div>
-
-        {/* Sort */}
-        <div className="flex items-center gap-2">
-          <ArrowUpDown size={14} className="text-blue-400 shrink-0" />
-          <SearchableSelect
-            id={`${config.idPrefix}-sort`}
-            value={sortKey}
-            onChange={(e) => { setSortKey(e.target.value as SortKey); setPage(1); }}
-            className={`text-sm bg-blue-50 border border-blue-200 rounded-lg px-3 py-2 focus:outline-none ${accent.ring} text-blue-700`}
-          >
-            {SORT_OPTIONS.map((o) => (
-              <option key={o.value} value={o.value}>{o.label}</option>
-            ))}
-          </SearchableSelect>
-        </div>
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4" role="tablist" aria-label="Filter by status">
+        {STATUS_TILES.map((t) => {
+          const active = statusFilter === t.key;
+          const n = loading ? null : statusCounts[t.key];
+          return (
+            <button
+              key={t.key}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              title={t.hint || undefined}
+              onClick={() => {
+                setStatusFilter(t.key);
+                setPage(1);
+              }}
+              className={`relative flex min-w-0 flex-col items-start overflow-hidden rounded-lg border px-3 py-2 pl-3.5 text-left transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40 ${
+                active ? "border-indigo-300 bg-indigo-50/60 shadow-sm ring-1 ring-indigo-500/15" : "border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50"
+              }`}
+            >
+              <span className={`absolute inset-y-0 left-0 w-[3px] ${TONES[t.tone].bar}`} />
+              <span className={`flex w-full items-center gap-1.5 truncate text-[11px] font-medium ${active ? "text-indigo-700" : "text-slate-500"}`}>
+                <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${TONES[t.tone].dot}`} />
+                <span className="truncate">{t.label}</span>
+              </span>
+              <span className={`text-base font-semibold leading-tight tabular-nums ${active ? "text-indigo-900" : "text-slate-900"} ${n === 0 ? "opacity-40" : ""}`}>
+                {n === null ? "–" : n}
+              </span>
+            </button>
+          );
+        })}
       </div>
 
-      {/* ── Table Area ── */}
-      {loading ? (
-        <div className="h-64 flex flex-col items-center justify-center gap-2">
-          <Loader2 className={`h-8 w-8 animate-spin ${accent.spinner}`} />
-          <p className="text-sm text-blue-500">Loading {config.nounPlural.toLowerCase()}...</p>
-        </div>
-      ) : errorMsg ? (
-        <div className="bg-rose-50 border border-rose-200 rounded-xl p-6 flex items-center gap-3 text-rose-700">
-          <AlertCircle size={18} />
-          <p className="text-sm font-medium">{errorMsg}</p>
-        </div>
-      ) : filtered.length === 0 ? (
-        <div className="bg-white border border-blue-200 rounded-xl p-12 text-center shadow-sm">
-          <div className={`mx-auto w-12 h-12 rounded-full ${accent.iconBg} flex items-center justify-center mb-4`}>
-            <Icon size={22} className={accent.iconText} />
+      <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
+        <div className="flex flex-col gap-2 border-b border-slate-100 px-4 py-2.5 lg:flex-row lg:items-center">
+          <div className="relative w-full lg:max-w-sm">
+            <Search size={14} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400" />
+            <input
+              id={`${config.idPrefix}-search`}
+              type="text"
+              placeholder="Search code, name, supplier, warehouse..."
+              value={search}
+              onChange={(e) => {
+                setSearch(e.target.value);
+                setPage(1);
+              }}
+              className={`${inputClass} pl-8`}
+            />
           </div>
-          <p className="text-blue-600 font-semibold">
-            {hasFilters ? `No ${config.nounPlural.toLowerCase()} match your filters.` : `No ${config.nounPlural.toLowerCase()} yet.`}
-          </p>
-          <p className="text-xs text-blue-400 mt-1">
-            {hasFilters
-              ? "Try adjusting your search or filter."
-              : `Click "Add ${config.noun}" to create your first record.`}
-          </p>
-        </div>
-      ) : (
-        <div className="bg-white border border-blue-200 rounded-xl overflow-hidden shadow-sm">
-          <div className="overflow-x-auto">
-            <table className="w-full border-collapse text-left text-sm text-blue-600 whitespace-nowrap">
-              <thead className="bg-blue-50 text-xs font-bold uppercase tracking-wider text-blue-500 border-b border-blue-200">
-                <tr>
-                  <th className="px-5 py-4">{config.noun}</th>
-                  <th className="px-5 py-4">Category</th>
-                  {config.showMaterialTypeAndGrade && <th className="px-5 py-4">Type</th>}
-                  {config.showMaterialTypeAndGrade && <th className="px-5 py-4">Grade</th>}
-                  <th className="px-5 py-4 text-right">Current Stock</th>
-                  <th className="px-5 py-4 text-right">Reorder Level</th>
-                  <th className="px-5 py-4 text-right">{config.costLabel}</th>
-                  <th className="px-5 py-4">Supplier</th>
-                  <th className="px-5 py-4">Warehouse</th>
-                  <th className="px-5 py-4">Status</th>
-                  <th className="px-5 py-4 text-right">Action</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-blue-100">
-                {pageItems.map((item) => (
-                  <tr key={item.id} className="hover:bg-blue-50/50 transition-colors group">
-
-                    {/* Item — clickable to Edit */}
-                    <td className="px-5 py-4">
-                      <button
-                        onClick={() => goEdit(item)}
-                        className="inline-flex items-center gap-2.5 text-left group/name"
-                        title="Click to edit"
-                      >
-                        <span className={`w-8 h-8 rounded-lg ${accent.iconBg} ${accent.iconText} flex items-center justify-center shrink-0 ${accent.hoverBg} transition-all duration-200`}>
-                          <Icon size={14} />
-                        </span>
-                        <span>
-                          <span className={`block font-semibold text-blue-900 ${accent.hoverText} transition-colors`}>
-                            {item.code || "—"}
-                          </span>
-                          <span className="block text-xs text-blue-500">{item.name}</span>
-                        </span>
-                        <Edit2 size={12} className="text-blue-300 opacity-0 group-hover/name:opacity-100 transition-all -ml-1" />
-                      </button>
-                    </td>
-
-                    <td className="px-5 py-4 text-blue-700">{item.categoryName || "—"}</td>
-                    {config.showMaterialTypeAndGrade && (
-                      <td className="px-5 py-4 text-blue-700">{item.materialTypeName || "—"}</td>
-                    )}
-                    {config.showMaterialTypeAndGrade && (
-                      <td className="px-5 py-4 text-blue-500">{item.grade || "—"}</td>
-                    )}
-
-                    {/* Current Stock — derived; flagged at or below the reorder level */}
-                    <td className={`px-5 py-4 text-right font-bold ${isLowStock(item) ? "text-rose-600" : "text-blue-900"}`}>
-                      {item.currentStock.toFixed(2)} {item.uomName}
-                    </td>
-
-                    <td className="px-5 py-4 text-right text-blue-700">
-                      {item.reorderLevel.toFixed(2)} {item.uomName}
-                    </td>
-                    <td className="px-5 py-4 text-right text-blue-700">${item.unitCost.toFixed(2)}</td>
-                    <td className="px-5 py-4 text-blue-700">{item.supplierName || "—"}</td>
-                    <td className="px-5 py-4 text-blue-500">{item.warehouse || "—"}</td>
-
-                    {/* Status */}
-                    <td className="px-5 py-4">
-                      <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold ${
-                        item.status === "Active"
-                          ? "bg-emerald-50 text-emerald-700 border border-emerald-200/60"
-                          : "bg-blue-100 text-blue-600 border border-blue-200"
-                      }`}>
-                        <span className={`w-1.5 h-1.5 rounded-full ${item.status === "Active" ? "bg-emerald-500" : "bg-blue-400"}`} />
-                        {item.status === "Active" ? "Active" : "Deactive"}
-                      </span>
-                    </td>
-
-                    {/* Actions */}
-                    <td className="px-5 py-4 text-right flex items-center justify-end gap-2">
-                      <button
-                        onClick={() => goView(item)}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border border-blue-200 hover:bg-blue-100 text-blue-700 transition-all active:scale-95 cursor-pointer"
-                        title="View Details"
-                      >
-                        View
-                      </button>
-                      <button
-                        id={`btn-toggle-${item.id}`}
-                        onClick={() => handleToggleStatus(item)}
-                        className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-semibold border transition-all active:scale-95 cursor-pointer ${
-                          item.status === "Active"
-                            ? "text-rose-600 border-rose-200 hover:bg-rose-50"
-                            : "text-emerald-600 border-emerald-200 hover:bg-emerald-50"
-                        }`}
-                        title={item.status === "Active" ? "Deactivate" : "Activate"}
-                      >
-                        <Power size={12} />
-                        {item.status === "Active" ? "Deactivate" : "Activate"}
-                      </button>
-                      <button
-                        id={`btn-delete-${item.id}`}
-                        onClick={() => handleDelete(item)}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border border-rose-200 text-rose-600 hover:bg-rose-50 transition-all active:scale-95 cursor-pointer"
-                        title="Delete"
-                      >
-                        <Trash2 size={12} /> Delete
-                      </button>
-                    </td>
-                  </tr>
+          <div className="flex flex-wrap items-center gap-2 lg:ml-auto">
+            <div className="w-full sm:w-48">
+              <SearchableSelect
+                id={`${config.idPrefix}-category-filter`}
+                aria-label="Category"
+                value={categoryFilter}
+                onChange={(e) => {
+                  setCategoryFilter(e.target.value);
+                  setPage(1);
+                }}
+                className={selectClass}
+              >
+                <option value="All">All categories</option>
+                {lookups.categories.map((o) => (
+                  <option key={o.id} value={o.id}>{o.label}</option>
                 ))}
-              </tbody>
-            </table>
-          </div>
-
-          {/* Pagination footer */}
-          <div className="px-5 py-3 border-t border-blue-100 flex items-center justify-between text-xs text-blue-500 bg-blue-50/50">
-            <span>
-              Showing{" "}
-              <span className="font-semibold text-blue-700">
-                {Math.min((page - 1) * PAGE_SIZE + 1, filtered.length)}–{Math.min(page * PAGE_SIZE, filtered.length)}
-              </span>{" "}
-              of{" "}
-              <span className="font-semibold text-blue-700">{filtered.length}</span>{" "}
-              records
-            </span>
-            <div className="flex items-center gap-1">
-              <button
-                id={`${config.idPrefix}-prev-page`}
-                onClick={() => setPage((p) => Math.max(1, p - 1))}
-                disabled={page === 1}
-                className="p-1.5 rounded-lg border border-blue-200 hover:bg-blue-100 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
-              >
-                <ChevronLeft size={14} />
-              </button>
-              {Array.from({ length: totalPages }, (_, i) => i + 1)
-                .filter((p) => p === 1 || p === totalPages || Math.abs(p - page) <= 1)
-                .reduce<(number | "...")[]>((acc, p, i, arr) => {
-                  if (i > 0 && p - (arr[i - 1] as number) > 1) acc.push("...");
-                  acc.push(p);
-                  return acc;
-                }, [])
-                .map((p, i) =>
-                  p === "..." ? (
-                    <span key={`ellipsis-${i}`} className="px-1 text-blue-400">…</span>
-                  ) : (
-                    <button
-                      key={p}
-                      onClick={() => setPage(p as number)}
-                      className={`w-7 h-7 rounded-lg text-xs font-semibold transition-colors ${
-                        page === p ? `${accent.pageActive} text-white shadow-sm` : "border border-blue-200 hover:bg-blue-100"
-                      }`}
-                    >
-                      {p}
-                    </button>
-                  )
-                )}
-              <button
-                id={`${config.idPrefix}-next-page`}
-                onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-                disabled={page === totalPages}
-                className="p-1.5 rounded-lg border border-blue-200 hover:bg-blue-100 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
-              >
-                <ChevronRight size={14} />
-              </button>
+              </SearchableSelect>
             </div>
+            <div className="flex w-full items-center gap-1.5 sm:w-52">
+              <ArrowUpDown size={13} className="shrink-0 text-slate-400" />
+              <SearchableSelect
+                id={`${config.idPrefix}-sort`}
+                aria-label="Sort"
+                value={sortKey}
+                onChange={(e) => {
+                  setSortKey(e.target.value as SortKey);
+                  setPage(1);
+                }}
+                className={selectClass}
+              >
+                {SORT_OPTIONS.map((o) => (
+                  <option key={o.value} value={o.value}>{o.label}</option>
+                ))}
+              </SearchableSelect>
+            </div>
+            {hasFilters && (
+              <button type="button" onClick={clearFilters} className={buttonClass("ghost", "sm")}>
+                Clear filters
+              </button>
+            )}
           </div>
         </div>
+
+        {errorMsg && <ErrorBlock message={errorMsg} />}
+
+        {loading ? (
+          <LoadingBlock label={`Loading ${config.nounPlural.toLowerCase()}...`} />
+        ) : filtered.length === 0 ? (
+          hasFilters ? (
+            <EmptyState
+              icon={SearchX}
+              tone="slate"
+              title={`No ${config.nounPlural.toLowerCase()} match these filters`}
+              action={
+                <button type="button" onClick={clearFilters} className={buttonClass("secondary", "md")}>
+                  Clear filters
+                </button>
+              }
+            />
+          ) : (
+            <EmptyState
+              icon={Icon}
+              tone={tone}
+              title={`No ${config.nounPlural.toLowerCase()} yet`}
+              description={`Add a ${config.noun.toLowerCase()} to start tracking its stock and reorder level.`}
+              action={
+                <button type="button" onClick={goAdd} className={buttonClass("primary", "md")}>
+                  <Plus size={14} /> Add {config.noun}
+                </button>
+              }
+            />
+          )
+        ) : (
+          <>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-[13px]">
+                <thead>
+                  <tr className="border-b border-slate-100 bg-slate-50/70 text-[11px] font-medium uppercase tracking-wide text-slate-500">
+                    <th className="whitespace-nowrap py-2 pl-4 pr-3 font-medium">{config.noun}</th>
+                    <th className={`${th} hidden md:table-cell`}>Category</th>
+                    {config.showMaterialTypeAndGrade && <th className={`${th} hidden xl:table-cell`}>Type / Grade</th>}
+                    <th className={`${th} text-right`}>Current Stock</th>
+                    <th className={`${th} hidden text-right sm:table-cell`}>Reorder</th>
+                    <th className={`${th} hidden text-right lg:table-cell`}>{config.costLabel}</th>
+                    <th className={`${th} hidden lg:table-cell`}>Supplier / Store</th>
+                    <th className={th}>Status</th>
+                    <th className="px-4 py-2 text-right font-medium">Action</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {pageItems.map((item) => {
+                    const low = item.status === "Active" && isLowStock(item);
+                    const inactive = item.status !== "Active";
+                    return (
+                      <tr
+                        key={item.id}
+                        className={`group align-top transition-colors hover:bg-indigo-50/40 ${low ? "bg-rose-50/40 shadow-[inset_3px_0_0_0_rgb(244_63_94)]" : ""} ${inactive ? "text-slate-400" : ""}`}
+                      >
+                        <td className="py-2 pl-4 pr-3">
+                          <button type="button" onClick={() => goView(item)} className="flex min-w-0 max-w-[280px] items-center gap-2.5 text-left" title="View details">
+                            <span className={`inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg ring-1 ring-inset ${TONES[tone].tile}`}>
+                              <Icon size={13} />
+                            </span>
+                            <span className="min-w-0">
+                              <span className="block truncate font-mono text-[13px] font-semibold text-indigo-600 group-hover:text-indigo-800 group-hover:underline">
+                                {item.code || "—"}
+                              </span>
+                              <span className="block truncate text-[11px] text-slate-500" title={item.name}>{item.name}</span>
+                            </span>
+                          </button>
+                        </td>
+                        <td className="hidden px-3 py-2 text-slate-600 md:table-cell">{item.categoryName || "—"}</td>
+                        {config.showMaterialTypeAndGrade && (
+                          <td className="hidden px-3 py-2 xl:table-cell">
+                            <p className="text-slate-700">{item.materialTypeName || "—"}</p>
+                            {item.grade && <p className="text-[11px] text-slate-500">{item.grade}</p>}
+                          </td>
+                        )}
+                        <td className="whitespace-nowrap px-3 py-2 text-right">
+                          {item.pieceUom ? (
+                            <>
+                              <span className={`font-semibold tabular-nums ${low ? "text-rose-600" : "text-slate-900"}`}>{fmtNum(item.currentPieces)}</span>
+                              <span className="ml-1 text-[10px] uppercase text-slate-400">{item.pieceUom}</span>
+                              <p className="text-[11px] tabular-nums text-slate-500">
+                                {fmtNum(item.currentStock)}
+                                {item.uomName && <span className="ml-1 text-[10px] uppercase text-slate-400">{item.uomName}</span>}
+                              </p>
+                            </>
+                          ) : (
+                            <>
+                              <span className={`font-semibold tabular-nums ${low ? "text-rose-600" : "text-slate-900"}`}>{fmtNum(item.currentStock)}</span>
+                              {item.uomName && <span className="ml-1 text-[10px] uppercase text-slate-400">{item.uomName}</span>}
+                            </>
+                          )}
+                          {low && <p className="text-[11px] text-rose-600">Low stock</p>}
+                        </td>
+                        <td className="hidden whitespace-nowrap px-3 py-2 text-right tabular-nums text-slate-600 sm:table-cell">
+                          {item.reorderLevel > 0 ? fmtNum(item.reorderLevel) : <span className="text-slate-300">—</span>}
+                        </td>
+                        <td className="hidden whitespace-nowrap px-3 py-2 text-right tabular-nums text-slate-700 lg:table-cell">{fmtNum(item.unitCost)}</td>
+                        <td className="hidden max-w-[200px] px-3 py-2 lg:table-cell">
+                          <p className="truncate text-slate-700" title={item.supplierName ?? undefined}>{item.supplierName || "—"}</p>
+                          {item.warehouse && <p className="truncate text-[11px] text-slate-500">{item.warehouse}</p>}
+                        </td>
+                        <td className="px-3 py-2">
+                          <StatusBadge status={inactive ? "Deactive" : "Active"} tone={inactive ? "slate" : "emerald"} />
+                        </td>
+                        <td className="px-4 py-2">
+                          <div className="flex items-center justify-end gap-1 lg:opacity-75 lg:group-hover:opacity-100">
+                            <button type="button" onClick={() => goView(item)} className={buttonClass("ghost", "sm", "w-7 px-0")} title="View" aria-label="View">
+                              <Eye size={13} />
+                            </button>
+                            <button type="button" onClick={() => goEdit(item)} className={buttonClass("ghost", "sm", "w-7 px-0")} title="Edit" aria-label="Edit">
+                              <Edit2 size={13} />
+                            </button>
+                            <button
+                              id={`btn-toggle-${item.id}`}
+                              type="button"
+                              onClick={() => handleToggleStatus(item)}
+                              className={buttonClass(
+                                "ghost",
+                                "sm",
+                                `w-7 px-0 ${inactive ? "hover:bg-emerald-50 hover:text-emerald-600" : "hover:bg-amber-50 hover:text-amber-600"}`
+                              )}
+                              title={inactive ? "Activate" : "Deactivate"}
+                              aria-label={inactive ? "Activate" : "Deactivate"}
+                            >
+                              <Power size={13} />
+                            </button>
+                            <button
+                              id={`btn-delete-${item.id}`}
+                              type="button"
+                              onClick={() => handleDelete(item)}
+                              className={buttonClass("ghost", "sm", "w-7 px-0 hover:bg-rose-50 hover:text-rose-600")}
+                              title="Delete"
+                              aria-label="Delete"
+                            >
+                              <Trash2 size={13} />
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+
+            {/* Pagination footer */}
+            <div className="flex items-center justify-between gap-2 border-t border-slate-100 px-4 py-2 text-[11px] text-slate-500">
+              <span>
+                Showing{" "}
+                <span className="font-medium tabular-nums text-slate-700">
+                  {Math.min((page - 1) * PAGE_SIZE + 1, filtered.length)}–{Math.min(page * PAGE_SIZE, filtered.length)}
+                </span>{" "}
+                of <span className="font-medium tabular-nums text-slate-700">{filtered.length}</span>
+              </span>
+              {totalPages > 1 && (
+                <div className="flex items-center gap-1">
+                  <button
+                    id={`${config.idPrefix}-prev-page`}
+                    type="button"
+                    onClick={() => setPage((p) => Math.max(1, p - 1))}
+                    disabled={page === 1}
+                    className={buttonClass("secondary", "xs", "w-6 px-0")}
+                    aria-label="Previous page"
+                  >
+                    <ChevronLeft size={13} />
+                  </button>
+                  {Array.from({ length: totalPages }, (_, i) => i + 1)
+                    .filter((p) => p === 1 || p === totalPages || Math.abs(p - page) <= 1)
+                    .reduce<(number | "...")[]>((acc, p, i, arr) => {
+                      if (i > 0 && p - (arr[i - 1] as number) > 1) acc.push("...");
+                      acc.push(p);
+                      return acc;
+                    }, [])
+                    .map((p, i) =>
+                      p === "..." ? (
+                        <span key={`ellipsis-${i}`} className="px-1 text-slate-400">…</span>
+                      ) : (
+                        <button
+                          key={p}
+                          type="button"
+                          onClick={() => setPage(p as number)}
+                          className={buttonClass(page === p ? "primary" : "secondary", "xs", "min-w-6 tabular-nums")}
+                          aria-current={page === p ? "page" : undefined}
+                        >
+                          {p}
+                        </button>
+                      )
+                    )}
+                  <button
+                    id={`${config.idPrefix}-next-page`}
+                    type="button"
+                    onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                    disabled={page === totalPages}
+                    className={buttonClass("secondary", "xs", "w-6 px-0")}
+                    aria-label="Next page"
+                  >
+                    <ChevronRight size={13} />
+                  </button>
+                </div>
+              )}
+            </div>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function fmtNum(n: number) {
+  return n.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+
+/** Numeric input with an optional unit suffix inside the box. */
+function NumberInput({ id, value, onChange, suffix, min }: { id: string; value: string; onChange: (v: string) => void; suffix?: string; min?: string }) {
+  return (
+    <div className="relative">
+      <input
+        id={id}
+        type="number"
+        step="0.01"
+        min={min}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        className={`${inputClass} text-right tabular-nums ${suffix ? "pr-12" : ""}`}
+      />
+      {suffix && (
+        <span className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-[10px] uppercase text-slate-400">{suffix}</span>
       )}
     </div>
   );

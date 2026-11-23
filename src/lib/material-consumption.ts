@@ -1,5 +1,5 @@
 import { prisma } from "@/lib/prisma";
-import { getStockAggregates, onHand } from "@/lib/stock-balance";
+import { getStockAggregates, onHand, onHandPieces } from "@/lib/stock-balance";
 import { nextDocumentNo } from "@/lib/document-numbering";
 
 /**
@@ -15,7 +15,10 @@ export type ConsumptionStatus = (typeof CONSUMPTION_STATUSES)[number];
 
 export interface ConsumptionItemInput {
   stockItemId: string;
+  /** Weight / stock-UOM quantity. */
   quantity: number | string;
+  /** Pieces, in the material's purchase UOM. Optional. */
+  pieceQty?: number | string;
   remark?: string | null;
   sortOrder?: number;
 }
@@ -36,6 +39,7 @@ export interface ConsumptionItem {
   uomName: string;
   itemType: string;
   quantity: number;
+  pieceQty: number;
   unitCost: number;
   amount: number;
   remark: string | null;
@@ -87,6 +91,7 @@ function toConsumption(row: any): Consumption {
       uomName: i.stockItem?.uom?.uomName ?? "",
       itemType: i.stockItem?.itemType ?? "",
       quantity,
+      pieceQty: Number(i.pieceQty ?? 0),
       unitCost,
       amount: quantity * unitCost,
       remark: i.remark,
@@ -128,6 +133,7 @@ function sanitize(data: ConsumptionInput) {
     seen.add(item.stockItemId);
 
     if (Number(item.quantity) <= 0) throw new Error("Quantity must be greater than zero");
+    if (Number(item.pieceQty ?? 0) < 0) throw new Error("Pieces cannot be negative");
   }
 
   return {
@@ -138,6 +144,7 @@ function sanitize(data: ConsumptionInput) {
     items: items.map((item, index) => ({
       stockItemId: item.stockItemId,
       quantity: Number(item.quantity),
+      pieceQty: Number(item.pieceQty ?? 0) || 0,
       remark: item.remark?.trim() || null,
       sortOrder: item.sortOrder ?? index,
     })),
@@ -163,7 +170,7 @@ function sanitize(data: ConsumptionInput) {
  */
 async function assertSufficientStock(
   tx: any,
-  items: { stockItemId: string; quantity: number }[],
+  items: { stockItemId: string; quantity: number; pieceQty: number }[],
   creditDocId?: string,
 ) {
   const stockItems = await tx.stockItem.findMany({
@@ -171,6 +178,7 @@ async function assertSufficientStock(
     select: {
       id: true,
       openingStock: true,
+      openingPieces: true,
       materialProfileId: true,
       materialProfile: { select: { partNo: true, description: true } },
     },
@@ -190,10 +198,20 @@ async function assertSufficientStock(
     const agg = aggregates.get(stock.materialProfileId);
     const balance =
       (agg ? onHand(agg, Number(stock.openingStock)) : Number(stock.openingStock)) +
-      (credited.get(stock.materialProfileId) ?? 0);
+      (credited.get(stock.materialProfileId)?.qty ?? 0);
+    const label = stock.materialProfile?.partNo || stock.materialProfile?.description || line.stockItemId;
     if (line.quantity > balance) {
-      const label = stock.materialProfile?.partNo || stock.materialProfile?.description || line.stockItemId;
       shortfalls.push(`${label} (on hand ${balance}, issuing ${line.quantity})`);
+    }
+    if (line.pieceQty > 0) {
+      const openingPieces = Number(stock.openingPieces);
+      const pieces =
+        (agg ? onHandPieces(agg, openingPieces) : openingPieces) +
+        (credited.get(stock.materialProfileId)?.pcs ?? 0);
+      if (line.pieceQty > pieces) {
+        const unit = agg?.pieceUom || "pcs";
+        shortfalls.push(`${label} (on hand ${pieces} ${unit}, issuing ${line.pieceQty} ${unit})`);
+      }
     }
   }
 
@@ -206,8 +224,8 @@ async function assertSufficientStock(
  * What a still-Submitted document is currently holding, per material profile.
  * Empty for a Draft (it holds nothing) and for no document at all.
  */
-async function creditedQuantities(tx: any, docId?: string): Promise<Map<string, number>> {
-  const credited = new Map<string, number>();
+async function creditedQuantities(tx: any, docId?: string): Promise<Map<string, { qty: number; pcs: number }>> {
+  const credited = new Map<string, { qty: number; pcs: number }>();
   if (!docId) return credited;
 
   const lines = await tx.materialConsumptionItem.findMany({
@@ -215,19 +233,23 @@ async function creditedQuantities(tx: any, docId?: string): Promise<Map<string, 
       materialConsumptionId: docId,
       materialConsumption: { status: "Submitted" },
     },
-    select: { quantity: true, stockItem: { select: { materialProfileId: true } } },
+    select: { quantity: true, pieceQty: true, stockItem: { select: { materialProfileId: true } } },
   });
 
   for (const line of lines) {
     const matId = line.stockItem?.materialProfileId;
     if (!matId) continue;
-    credited.set(matId, (credited.get(matId) ?? 0) + Number(line.quantity));
+    const prev = credited.get(matId) ?? { qty: 0, pcs: 0 };
+    credited.set(matId, { qty: prev.qty + Number(line.quantity), pcs: prev.pcs + Number(line.pieceQty) });
   }
   return credited;
 }
 
 /** Snapshots each line's unit cost so later re-pricing cannot rewrite job cost. */
-async function withUnitCost(tx: any, items: { stockItemId: string; quantity: number; remark: string | null; sortOrder: number }[]) {
+async function withUnitCost(
+  tx: any,
+  items: { stockItemId: string; quantity: number; pieceQty: number; remark: string | null; sortOrder: number }[],
+) {
   const stockItems = await tx.stockItem.findMany({
     where: { id: { in: items.map((i) => i.stockItemId) } },
     select: { id: true, unitCost: true },
@@ -372,7 +394,7 @@ export async function submitConsumption(id: string): Promise<Consumption> {
   await prisma.$transaction(async (tx) => {
     const current = await tx.materialConsumption.findUnique({
       where: { id },
-      select: { status: true, items: { select: { stockItemId: true, quantity: true } } },
+      select: { status: true, items: { select: { stockItemId: true, quantity: true, pieceQty: true } } },
     });
     if (!current) throw new Error("Consumption not found");
     if (current.status !== "Draft") throw new Error(`This consumption is already ${current.status}`);
@@ -380,7 +402,11 @@ export async function submitConsumption(id: string): Promise<Consumption> {
 
     await assertSufficientStock(
       tx,
-      current.items.map((i) => ({ stockItemId: i.stockItemId, quantity: Number(i.quantity) })),
+      current.items.map((i) => ({
+        stockItemId: i.stockItemId,
+        quantity: Number(i.quantity),
+        pieceQty: Number(i.pieceQty),
+      })),
     );
 
     await tx.materialConsumption.update({

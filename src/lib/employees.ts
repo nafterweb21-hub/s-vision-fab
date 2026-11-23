@@ -1,4 +1,5 @@
 import { prisma } from "@/lib/prisma";
+import type { Employee as EmployeeRow } from "@/generated/prisma";
 
 import { RecordStatus } from "@/lib/status";
 export interface Employee {
@@ -32,12 +33,12 @@ export interface EmployeeInput {
   roleProfileId?: string | null;
 }
 
-function toEmployee(emp: any): Employee {
+function toEmployee(emp: EmployeeRow): Employee {
   return {
     id: emp.id,
     code: emp.code,
     name: emp.name,
-    aadharNumber: emp.aadharNumber,
+    aadharNumber: emp.aadharNumber ?? "",
     designation: emp.designation,
     email: emp.email,
     mobileNo: emp.mobileNo,
@@ -61,7 +62,37 @@ export async function getEmployeeById(id: string): Promise<Employee | null> {
   return emp ? toEmployee(emp) : null;
 }
 
-export async function createEmployee(data: EmployeeInput): Promise<Employee> {
+export const EMPLOYMENT_TYPES = ["Citizen", "PR", "Employment Pass", "S Pass", "Work Permit"] as const;
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+/** Trims text fields and enforces the spec rules shared by create and update. Throws on invalid input. */
+function clean<T extends Partial<EmployeeInput>>(data: T, partial: boolean): T {
+  const out: Record<string, unknown> = { ...data };
+  for (const k of ["code", "name", "aadharNumber", "designation", "email", "mobileNo", "gender", "employmentType"] as const) {
+    if (typeof out[k] === "string") out[k] = (out[k] as string).trim();
+  }
+  const required: [keyof EmployeeInput, string][] = [
+    ["code", "Employee Code"],
+    ["name", "Employee Name"],
+    ["aadharNumber", "Aadhar Number"],
+    ["email", "Email"],
+  ];
+  for (const [k, label] of required) {
+    if ((!partial || out[k] !== undefined) && !out[k]) throw new Error(`${label} is required.`);
+  }
+  if (typeof out.email === "string" && out.email && !EMAIL_RE.test(out.email)) throw new Error("Email is not a valid address.");
+  if (out.gender && !["Male", "Female"].includes(out.gender as string)) throw new Error("Gender must be Male or Female.");
+  if (out.employmentType && !(EMPLOYMENT_TYPES as readonly string[]).includes(out.employmentType as string)) {
+    throw new Error("Invalid Employment Type.");
+  }
+  if (out.status !== undefined && out.status !== RecordStatus.Active && out.status !== RecordStatus.Inactive) {
+    throw new Error("Status must be Active or Inactive.");
+  }
+  return out as T;
+}
+
+export async function createEmployee(input: EmployeeInput): Promise<Employee> {
+  const data = clean(input, false);
   const existingCode = await prisma.employee.findUnique({ where: { code: data.code } });
   if (existingCode) throw new Error(`Employee Code "${data.code}" already exists.`);
 
@@ -86,7 +117,8 @@ export async function createEmployee(data: EmployeeInput): Promise<Employee> {
   return toEmployee(emp);
 }
 
-export async function updateEmployee(id: string, data: Partial<EmployeeInput>): Promise<Employee> {
+export async function updateEmployee(id: string, input: Partial<EmployeeInput>): Promise<Employee> {
+  const data = clean(input, true);
   const existing = await prisma.employee.findUnique({ where: { id } });
   if (!existing) throw new Error("Employee not found");
 
@@ -125,11 +157,4 @@ export async function updateEmployee(id: string, data: Partial<EmployeeInput>): 
   return toEmployee(emp);
 }
 
-export async function deleteEmployee(id: string): Promise<Employee> {
-  const emp = await prisma.employee.update({
-    where: { id },
-    data: { status: RecordStatus.Inactive },
-  });
-  return toEmployee(emp);
-}
 

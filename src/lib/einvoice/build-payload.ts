@@ -57,7 +57,7 @@ const DOC_TYPE_MAP: Record<string, string> = {
 };
 
 export type BuildPayloadInput = {
-  invoice: any; // Invoice with items
+  invoice: any; // Invoice with items (+ originalInvoice { invoiceNo, invoiceDate } for notes)
   company: any; // CompanyProfile
   customer: any; // CustomerProfile
   billToAddress?: any; // CustomerAddress | null
@@ -138,5 +138,18 @@ export function buildEInvoicePayload(input: BuildPayloadInput): any {
       TotInvVal: totInvVal,
     },
     ItemList: items,
+    // Credit / debit notes cite the invoice they adjust (preceding document).
+    ...(invoice.originalInvoice
+      ? {
+          RefDtls: {
+            PrecDocDtls: [
+              {
+                InvNo: invoice.originalInvoice.invoiceNo,
+                InvDt: fmtIrpDate(invoice.originalInvoice.invoiceDate),
+              },
+            ],
+          },
+        }
+      : {}),
   };
 }

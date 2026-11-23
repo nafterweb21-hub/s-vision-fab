@@ -149,7 +149,8 @@ model Employee {
   productionTimesheets                          ProductionTimesheet[]           @relation("TimesheetEmployee")
   purchaseOrders                                PurchaseOrder[]
   purchaseRequisitions                          PurchaseRequisition[]
-  quotations                                    Quotation[]
+  quotations                                    Quotation[]                     @relation("QuotationSalesperson")
+  preparedQuotations                            Quotation[]                     @relation("QuotationPreparedBy")
   salesOrders                                   SalesOrder[]
   srfOutsourcedBy                               SubconRequestForm[]             @relation("SrfOutsourcedBy")
   user                                          User?                           @relation("EmployeeUser")
@@ -160,6 +161,8 @@ model Employee {
   reworkReInspected                             WorkOrderRework[]               @relation("ReworkReInspectedBy")
   fixedAssets                                   FixedAsset[]                    @relation("FixedAssetAssignee")
   consumptionsIssued                            MaterialConsumption[]           @relation("ConsumptionIssuedBy")
+  jobWorkInwardsReceived                        JobWorkInward[]                 @relation("JobWorkInwardReceivedBy")
+  jobWorkReturnsIssued                          JobWorkReturn[]                 @relation("JobWorkReturnIssuedBy")
 }
 
 model TaxProfile {
@@ -203,6 +206,8 @@ model CustomerProfile {
   pan            String?
   placeOfSupply  String?
   poBillTo       PurchaseOrder[]           @relation("PoBillToCustomer")
+  jobWorkInwards JobWorkInward[]
+  jobWorkReturns JobWorkReturn[]
 }
 
 model CustomerContactPerson {
@@ -259,6 +264,8 @@ model MaterialProfile {
   size                     String?
   categoryId               String
   remark                   String?
+  /// Picture of the material; shown on PO / PR printouts.
+  imageUrl                 String?
   status                   String                    @default("Active")
   createdAt                DateTime                  @default(now())
   updatedAt                DateTime                  @updatedAt
@@ -302,6 +309,8 @@ model MainProcess {
   id                 String              @id @default(cuid())
   process            String              @unique
   remark             String?
+  /// Subcon PO process picker: if a WO has processes under outsource main processes, only those are offered.
+  outsource          Boolean             @default(false)
   status             String              @default("Active")
   createdAt          DateTime            @default(now())
   updatedAt          DateTime            @updatedAt
@@ -312,21 +321,24 @@ model MainProcess {
 }
 
 model ProcessProfile {
-  id                 String              @id @default(cuid())
-  mainProcessId      String
-  routingProcess     String              @unique
-  welding            Boolean             @default(false)
-  sprayPainting      Boolean             @default(false)
-  machining          Boolean             @default(false)
-  costPerMinute      Decimal
-  remark             String?
-  status             String              @default("Active")
-  createdAt          DateTime            @default(now())
-  updatedAt          DateTime            @updatedAt
-  mainProcess        MainProcess         @relation(fields: [mainProcessId], references: [id])
-  purchaseOrderItems PurchaseOrderItem[]
-  routingProcesses   RoutingProcess[]
-  allowedRoles       RoleProfile[]       @relation("ProcessProfileRoles")
+  id                  String               @id @default(cuid())
+  mainProcessId       String
+  routingProcess      String               @unique
+  welding             Boolean              @default(false)
+  sprayPainting       Boolean              @default(false)
+  machining           Boolean              @default(false)
+  costPerMinute       Decimal
+  remark              String?
+  status              String               @default("Active")
+  createdAt           DateTime             @default(now())
+  updatedAt           DateTime             @updatedAt
+  mainProcess         MainProcess          @relation(fields: [mainProcessId], references: [id])
+  purchaseOrderItems  PurchaseOrderItem[]
+  routingProcesses    RoutingProcess[]
+  /// Legacy: no longer read. Terminal access is mapped by designation (allowedDesignations).
+  allowedRoles        RoleProfile[]        @relation("ProcessProfileRoles")
+  /// Designations whose employees may run this process in the terminal. Empty = open to everyone.
+  allowedDesignations DesignationProfile[] @relation("ProcessProfileDesignations")
 }
 
 model SupplierProfile {
@@ -406,6 +418,7 @@ model UomProfile {
   workOrders               WorkOrder[]
   invoiceItems             InvoiceItem[]
   stockItems               StockItem[]
+  jobWorkInwardItems       JobWorkInwardItem[]
 }
 
 model ElcometerProfile {
@@ -494,6 +507,7 @@ model SalesOrder {
   salesperson        Employee               @relation(fields: [salespersonId], references: [id])
   taxType            TaxProfile?            @relation(fields: [taxTypeId], references: [id])
   items              SalesOrderItem[]
+  invoices           Invoice[]
 }
 
 model SalesOrderItem {
@@ -558,51 +572,52 @@ model FailureModeProfile {
 }
 
 model WorkOrder {
-  workOrderNo          String                    @id
-  date                 DateTime
-  customerId           String
-  internalQuotationNo  String?
-  customerPoRef        String?
-  projectCode          String?
-  deliveryDate         DateTime?
-  jobDescription       String?
-  partName             String?
-  quantity             Decimal?
-  uom                  String?
-  amount               Decimal?
-  remark               String?
-  qcAcceptance         String?
-  qcById               String?
-  qcDate               DateTime?
-  labelExpiryDate      DateTime?
-  labelQty             Decimal?
-  labelUomId           String?
-  uploadUrl            String?
-  status               String                    @default("Draft")
-  acceptedQty          Decimal?
-  rejectedQty          Decimal?
-  reworkedQty          Decimal?
-  finalApprovedQty     Decimal?
+  workOrderNo           String                    @id
+  date                  DateTime
+  customerId            String
+  internalQuotationNo   String?
+  customerPoRef         String?
+  projectCode           String?
+  deliveryDate          DateTime?
+  jobDescription        String?
+  partName              String?
+  quantity              Decimal?
+  uom                   String?
+  amount                Decimal?
+  remark                String?
+  qcAcceptance          String?
+  qcById                String?
+  qcDate                DateTime?
+  labelExpiryDate       DateTime?
+  labelQty              Decimal?
+  labelUomId            String?
+  uploadUrl             String?
+  status                String                    @default("Draft")
+  acceptedQty           Decimal?
+  rejectedQty           Decimal?
+  reworkedQty           Decimal?
+  finalApprovedQty      Decimal?
   /// When true, each routing stage must pass QC (all its timesheets Approved) before the next stage unlocks.
   /// New work orders default ON; rows that existed before this column was added were set OFF.
-  stageQc              Boolean                   @default(true)
+  stageQc               Boolean                   @default(true)
   /// When true, the Work Order printout shows each routing process's assigned employee.
-  printAssignedEmployee Boolean                  @default(false)
-  createdAt            DateTime                  @default(now())
-  updatedAt            DateTime                  @updatedAt
-  reworks              WorkOrderRework[]
-  cocs                 CertificateOfConformity[]
-  deliveryOrderItems   DeliveryOrderItem[]
-  Ncr                  Ncr[]
-  purchaseOrders       PurchaseOrder[]
-  purchaseRequisitions PurchaseRequisition[]
-  customer             CustomerProfile           @relation(fields: [customerId], references: [id])
-  labelUom             UomProfile?               @relation(fields: [labelUomId], references: [id])
-  qcBy                 Employee?                 @relation("WorkOrderQc", fields: [qcById], references: [id])
-  inProcesses          WorkOrderInProcess[]
-  invoiceItems         InvoiceItem[]
-  consumptions         MaterialConsumption[]
-  files                FileProfile[]
+  printAssignedEmployee Boolean                   @default(false)
+  createdAt             DateTime                  @default(now())
+  updatedAt             DateTime                  @updatedAt
+  reworks               WorkOrderRework[]
+  cocs                  CertificateOfConformity[]
+  deliveryOrderItems    DeliveryOrderItem[]
+  Ncr                   Ncr[]
+  purchaseOrders        PurchaseOrder[]
+  purchaseRequisitions  PurchaseRequisition[]
+  customer              CustomerProfile           @relation(fields: [customerId], references: [id])
+  labelUom              UomProfile?               @relation(fields: [labelUomId], references: [id])
+  qcBy                  Employee?                 @relation("WorkOrderQc", fields: [qcById], references: [id])
+  inProcesses           WorkOrderInProcess[]
+  invoiceItems          InvoiceItem[]
+  consumptions          MaterialConsumption[]
+  files                 FileProfile[]
+  jobWorkInwards        JobWorkInward[]
 }
 
 model WorkOrderRework {
@@ -887,6 +902,7 @@ model Quotation {
   revision           Int                    @default(0)
   date               DateTime
   salespersonId      String
+  preparedById       String?
   customerId         String
   contactPersonId    String?
   customerPoRef      String?
@@ -919,7 +935,8 @@ model Quotation {
   paymentTerm        PaymentTermProfile?    @relation(fields: [paymentTermId], references: [id])
   salesOrder         SalesOrder?            @relation(fields: [salesOrderId], references: [id])
   invoice            Invoice?               @relation(fields: [invoiceId], references: [id])
-  salesperson        Employee               @relation(fields: [salespersonId], references: [id])
+  salesperson        Employee               @relation("QuotationSalesperson", fields: [salespersonId], references: [id])
+  preparedBy         Employee?              @relation("QuotationPreparedBy", fields: [preparedById], references: [id])
   taxType            TaxProfile?            @relation(fields: [taxTypeId], references: [id])
   items              QuotationItem[]
 
@@ -1036,6 +1053,8 @@ model PurchaseOrder {
   email                 String                 @default("")
   receiveStatus         String                 @default("NA")
   purchaserId           String
+  /// Free-text payment term typed by the user (not linked to PaymentTermProfile).
+  paymentTerm           String?
   remark                String                 @default("")
   status                String                 @default("Draft")
   approverName          String?
@@ -1303,12 +1322,12 @@ model SubconReturnTracking {
 }
 
 model DeliveryOrder {
-  id           String                    @id @default(cuid())
-  doNo         String                    @unique
-  date         DateTime
-  customerId   String
-  salesOrderId String
-  cocRequired  Boolean                   @default(false)
+  id              String                    @id @default(cuid())
+  doNo            String                    @unique
+  date            DateTime
+  customerId      String
+  salesOrderId    String
+  cocRequired     Boolean                   @default(false)
   poNo            String?
   vehicleNo       String?
   modeOfTransport String?
@@ -1316,14 +1335,14 @@ model DeliveryOrder {
   // When set, the printout is titled "Returnable Delivery Challan" and shows returnableNote.
   isReturnable    Boolean                   @default(false)
   returnableNote  String?
-  status       String                    @default("Draft")
-  createdAt    DateTime                  @default(now())
-  updatedAt    DateTime                  @updatedAt
-  cocs         CertificateOfConformity[]
-  customer     CustomerProfile           @relation(fields: [customerId], references: [id])
-  salesOrder   SalesOrder                @relation(fields: [salesOrderId], references: [id])
-  items        DeliveryOrderItem[]
-  invoiceLinks InvoiceDeliveryOrder[]
+  status          String                    @default("Draft")
+  createdAt       DateTime                  @default(now())
+  updatedAt       DateTime                  @updatedAt
+  cocs            CertificateOfConformity[]
+  customer        CustomerProfile           @relation(fields: [customerId], references: [id])
+  salesOrder      SalesOrder                @relation(fields: [salesOrderId], references: [id])
+  items           DeliveryOrderItem[]
+  invoiceLinks    InvoiceDeliveryOrder[]
 }
 
 model DeliveryOrderItem {
@@ -1429,6 +1448,15 @@ model Invoice {
   updatedAt        DateTime @updatedAt
   poNo             String?
   vehicleNumber    String?
+  /// Optional Sales Order reference; drives the completed-WO suggestions on the line items.
+  salesOrderId     String?
+  /// Credit / debit notes only: the customer invoice this note adjusts. Follows the
+  /// invoice's live revision (re-pointed when the invoice is revised).
+  originalInvoiceId String?
+  /// Customer invoice: total of submitted credit notes applied against it (already
+  /// taken off balanceDue). Credit note: the part of this note applied to its
+  /// original invoice; the rest stays in its balanceDue as credit owed to the customer.
+  creditApplied    Decimal  @default(0)
 
   // GST tax breakup (derived from taxRate + place of supply). "intra" => CGST+SGST, "inter" => IGST.
   supplyType String? // intra | inter
@@ -1458,11 +1486,17 @@ model Invoice {
   currency      Currency              @relation(fields: [currencyId], references: [id])
   taxType       TaxProfile?           @relation(fields: [taxTypeId], references: [id])
   preparedBy    Employee              @relation("InvoicePreparedBy", fields: [preparedById], references: [id])
+  salesOrder    SalesOrder?           @relation(fields: [salesOrderId], references: [id])
+  originalInvoice Invoice?            @relation("InvoiceNotes", fields: [originalInvoiceId], references: [id])
 
   items          InvoiceItem[]
   deliveryOrders InvoiceDeliveryOrder[]
   quotation      Quotation?
   receipts       Receipt[]
+  /// Credit / debit notes raised against this invoice.
+  notes          Invoice[]              @relation("InvoiceNotes")
+
+  @@index([originalInvoiceId])
 }
 
 model InvoiceItem {
@@ -1575,6 +1609,8 @@ model DesignationProfile {
   isDeleted   Boolean  @default(false)
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
+
+  allowedSubProcesses ProcessProfile[] @relation("ProcessProfileDesignations")
 }
 
 model BankProfile {
@@ -1642,6 +1678,8 @@ model StockItem {
   grade             String?
   uomId             String
   openingStock      Decimal                   @default(0)
+  /// Opening count in the purchase (piece) UOM, alongside `openingStock` (weight).
+  openingPieces     Decimal                   @default(0)
   reorderLevel      Decimal                   @default(0)
   unitCost          Decimal                   @default(0)
   supplierId        String?
@@ -1692,6 +1730,8 @@ model MaterialConsumptionItem {
   materialConsumptionId String
   stockItemId           String
   quantity              Decimal
+  /// Pieces issued, in the material's purchase UOM. `quantity` stays the weight.
+  pieceQty              Decimal             @default(0)
   unitCost              Decimal             @default(0)
   remark                String?
   sortOrder             Int                 @default(0)
@@ -1701,6 +1741,93 @@ model MaterialConsumptionItem {
   stockItem             StockItem           @relation(fields: [stockItemId], references: [id])
 
   @@index([stockItemId])
+}
+
+/// Job Work Inward: customer-owned material received for job work (painting,
+/// welding, machining…). It is a separate ledger from company stock — it never
+/// feeds `stock-balance.ts`, is never valued, and cannot be issued through
+/// Material Consumption. Only `Submitted` rows count toward the pending balance.
+model JobWorkInward {
+  id             String              @id @default(cuid())
+  jwiNo          String              @unique
+  date           DateTime
+  customerId     String
+  workOrderNo    String?
+  customerDcNo   String?
+  customerDcDate DateTime?
+  vehicleNo      String?
+  receivedById   String
+  remark         String?
+  status         String              @default("Draft")
+  createdAt      DateTime            @default(now())
+  updatedAt      DateTime            @updatedAt
+  customer       CustomerProfile     @relation(fields: [customerId], references: [id])
+  workOrder      WorkOrder?          @relation(fields: [workOrderNo], references: [workOrderNo])
+  receivedBy     Employee            @relation("JobWorkInwardReceivedBy", fields: [receivedById], references: [id])
+  items          JobWorkInwardItem[]
+
+  @@index([customerId])
+  @@index([workOrderNo])
+  @@index([status])
+}
+
+/// Customer parts are not in the material master, so the line is free text.
+model JobWorkInwardItem {
+  id          String              @id @default(cuid())
+  inwardId    String
+  partNo      String?
+  description String
+  uomId       String
+  quantity    Decimal
+  remark      String?
+  sortOrder   Int                 @default(0)
+  createdAt   DateTime            @default(now())
+  updatedAt   DateTime            @updatedAt
+  inward      JobWorkInward       @relation(fields: [inwardId], references: [id], onDelete: Cascade)
+  uom         UomProfile          @relation(fields: [uomId], references: [id])
+  returnItems JobWorkReturnItem[]
+
+  @@index([inwardId])
+}
+
+/// Job Work Return: customer material going back out (processed, rejected,
+/// unprocessed) or written off as scrap. Each line draws down one inward line.
+model JobWorkReturn {
+  id              String              @id @default(cuid())
+  jwrNo           String              @unique
+  date            DateTime
+  customerId      String
+  deliveryOrderNo String?
+  vehicleNo       String?
+  issuedById      String
+  remark          String?
+  status          String              @default("Draft")
+  createdAt       DateTime            @default(now())
+  updatedAt       DateTime            @updatedAt
+  customer        CustomerProfile     @relation(fields: [customerId], references: [id])
+  issuedBy        Employee            @relation("JobWorkReturnIssuedBy", fields: [issuedById], references: [id])
+  items           JobWorkReturnItem[]
+
+  @@index([customerId])
+  @@index([status])
+}
+
+/// `returnType`: Processed | Rejected | Unprocessed | Scrapped.
+model JobWorkReturnItem {
+  id            String            @id @default(cuid())
+  returnId      String
+  inwardItemId  String
+  quantity      Decimal
+  returnType    String            @default("Processed")
+  remark        String?
+  sortOrder     Int               @default(0)
+  createdAt     DateTime          @default(now())
+  updatedAt     DateTime          @updatedAt
+  jobWorkReturn JobWorkReturn     @relation(fields: [returnId], references: [id], onDelete: Cascade)
+  inwardItem    JobWorkInwardItem @relation(fields: [inwardItemId], references: [id])
+
+  @@index([returnId])
+  @@index([inwardItemId])
 }
 
 model FixedAsset {
@@ -1762,10 +1889,31 @@ model GeneralSetting {
   logoUrl                 String?
   enableSignature         Boolean  @default(false)
   signatureUrl            String?
+  signatureHeight         Int      @default(40)
   invoiceBackgroundUrl    String?
   enableInvoiceBackground Boolean  @default(false)
   invoiceFooterUrl        String?
   enableInvoiceFooter     Boolean  @default(false)
+  enableDirectorName      Boolean  @default(false)
+  directorName            String?
+  createdAt               DateTime @default(now())
+  updatedAt               DateTime @updatedAt
+}
+
+/// Printout settings owned by one team. `scope` is "operations", "purchase" or
+/// "finance" — see `src/lib/print-settings.ts` for which printouts read which.
+model PrintSetting {
+  id                      String   @id @default(cuid())
+  scope                   String   @unique
+  enableSignature         Boolean  @default(false)
+  signatureUrl            String?
+  signatureHeight         Int      @default(40)
+  invoiceBackgroundUrl    String?
+  enableInvoiceBackground Boolean  @default(false)
+  invoiceFooterUrl        String?
+  enableInvoiceFooter     Boolean  @default(false)
+  enableDirectorName      Boolean  @default(false)
+  directorName            String?
   createdAt               DateTime @default(now())
   updatedAt               DateTime @updatedAt
 }

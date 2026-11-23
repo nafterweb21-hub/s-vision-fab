@@ -1,5 +1,5 @@
 import { prisma } from "@/lib/prisma";
-import { getStockAggregates, onHand } from "@/lib/stock-balance";
+import { getStockAggregates, onHand, onHandPieces } from "@/lib/stock-balance";
 
 /**
  * Raw materials and consumables are the same record: a stock-keeping row
@@ -24,8 +24,14 @@ export interface StockItem {
   uomId: string;
   uomName: string;
   openingStock: number;
+  /** Opening count in the purchase (piece) UOM. */
+  openingPieces: number;
   /** Derived from the PO/GR/GRN/PR trail — never stored. */
   currentStock: number;
+  /** Derived on-hand pieces, in `pieceUom`. */
+  currentPieces: number;
+  /** Purchase UOM pieces are counted in; empty when the item has no piece count. */
+  pieceUom: string;
   reorderLevel: number;
   unitCost: number;
   supplierId: string | null;
@@ -58,6 +64,7 @@ export interface StockItemInput {
   grade?: string | null;
   uomId: string;
   openingStock?: number;
+  openingPieces?: number;
   reorderLevel?: number;
   unitCost?: number;
   supplierId?: string | null;
@@ -79,7 +86,11 @@ const INCLUDE = {
   supplier: { select: { supplierName: true } },
 } as const;
 
-function toStockItem(item: any, currentStock: number): StockItem {
+function toStockItem(
+  item: any,
+  currentStock: number,
+  pieces: { currentPieces: number; pieceUom: string },
+): StockItem {
   return {
     id: item.id,
     itemType: item.itemType,
@@ -94,7 +105,10 @@ function toStockItem(item: any, currentStock: number): StockItem {
     uomId: item.uomId,
     uomName: item.uom?.uomName ?? "",
     openingStock: Number(item.openingStock),
+    openingPieces: Number(item.openingPieces ?? 0),
     currentStock,
+    currentPieces: pieces.currentPieces,
+    pieceUom: pieces.pieceUom,
     reorderLevel: Number(item.reorderLevel),
     unitCost: Number(item.unitCost),
     supplierId: item.supplierId,
@@ -158,6 +172,7 @@ function sanitize(itemType: ItemType, data: StockItemInput, materialProfileId: s
     grade: itemType === "RAW_MATERIAL" ? data.grade?.trim() || null : null,
     uomId: data.uomId,
     openingStock: Number(data.openingStock ?? 0),
+    openingPieces: Number(data.openingPieces ?? 0),
     reorderLevel: Number(data.reorderLevel ?? 0),
     unitCost: Number(data.unitCost ?? 0),
     supplierId: data.supplierId || null,
@@ -172,7 +187,10 @@ async function withStock(rows: any[]): Promise<StockItem[]> {
   return rows.map((r) => {
     const agg = aggregates.get(r.materialProfileId);
     const opening = Number(r.openingStock);
-    return toStockItem(r, agg ? onHand(agg, opening) : opening);
+    const openingPieces = Number(r.openingPieces ?? 0);
+    const currentPieces = agg ? onHandPieces(agg, openingPieces) : openingPieces;
+    const pieceUom = agg?.pieceUom || (currentPieces || openingPieces ? "PCS" : "");
+    return toStockItem(r, agg ? onHand(agg, opening) : opening, { currentPieces, pieceUom });
   });
 }
 

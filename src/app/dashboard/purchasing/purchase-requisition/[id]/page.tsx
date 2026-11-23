@@ -75,6 +75,32 @@ type Item = {
   uomMismatchPoNos?: string[];
 };
 
+const blankItem = (): Item => ({
+  fromMaterialProfile: true,
+  materialProfileId: "",
+  material: "",
+  description: "",
+  shape: "",
+  size: "",
+  uomId: "",
+  quantity: "1.00",
+  cancelQuantity: "0.00",
+  deliveryDate: new Date().toISOString().slice(0, 10),
+  remark: "",
+  poQuantityIssued: "0.00",
+});
+
+// A line counts as filled once it has a material or description. Defaults (qty 1, today's
+// date) and picking only a UOM or switching Profile/Free-text don't make a line "used".
+const isBlankItem = (it: Item) =>
+  !it.id &&
+  !it.materialProfileId &&
+  !it.material.trim() &&
+  !it.description.trim() &&
+  !it.shape.trim() &&
+  !it.size.trim() &&
+  !it.remark.trim();
+
 export default function PurchaseRequisitionEditPage() {
   const { id } = useParams<{ id: string }>();
   const router = useRouter();
@@ -177,8 +203,8 @@ export default function PurchaseRequisitionEditPage() {
   }, [selectedCompany]);
 
   function updateItem(idx: number, patch: Partial<Item>) {
-    setItems((cur) =>
-      cur.map((it, i) => {
+    setItems((cur) => {
+      const next = cur.map((it, i) => {
         if (i !== idx) return it;
 
         const updated = { ...it, ...patch };
@@ -202,28 +228,16 @@ export default function PurchaseRequisitionEditPage() {
         }
 
         return updated;
-      }),
-    );
+      });
+      // Filling the last line opens a fresh blank line below it, so the user
+      // never has to click "Add Item" between entries.
+      if (idx === next.length - 1 && !isBlankItem(next[idx])) next.push(blankItem());
+      return next;
+    });
   }
 
   function addItem() {
-    setItems((cur) => [
-      ...cur,
-      {
-        fromMaterialProfile: true,
-        materialProfileId: "",
-        material: "",
-        description: "",
-        shape: "",
-        size: "",
-        uomId: "",
-        quantity: "1.00",
-        cancelQuantity: "0.00",
-        deliveryDate: new Date().toISOString().slice(0, 10),
-        remark: "",
-        poQuantityIssued: "0.00",
-      },
-    ]);
+    setItems((cur) => [...cur, blankItem()]);
   }
 
   function removeItem(idx: number) {
@@ -244,10 +258,12 @@ export default function PurchaseRequisitionEditPage() {
 
     if (!companyId) return setError("Company is required");
     if (!requestedById) return setError("Requested By (Requisitioner) is required");
-    if (!items.length) return setError("At least one item is required");
+    // Drop untouched blank lines (e.g. the auto-added trailing row) before validating/saving.
+    const lines = items.filter((it) => !isBlankItem(it));
+    if (!lines.length) return setError("At least one item is required");
 
-    for (let i = 0; i < items.length; i++) {
-      const it = items[i];
+    for (let i = 0; i < lines.length; i++) {
+      const it = lines[i];
       const ln = i + 1;
       if (it.fromMaterialProfile && !it.materialProfileId) {
         return setError(`Line ${ln}: Material Profile is required`);
@@ -262,13 +278,6 @@ export default function PurchaseRequisitionEditPage() {
       if (isNaN(qty) || qty <= 0) {
         return setError(`Line ${ln}: Quantity must be a positive number`);
       }
-      const cancel = Number(it.cancelQuantity || 0);
-      if (isNaN(cancel) || cancel < 0) {
-        return setError(`Line ${ln}: Cancel Quantity cannot be negative`);
-      }
-      if (cancel > qty) {
-        return setError(`Line ${ln}: Cancel Quantity cannot exceed Quantity`);
-      }
       if (!it.deliveryDate) {
         return setError(`Line ${ln}: Delivery Date is required`);
       }
@@ -282,7 +291,7 @@ export default function PurchaseRequisitionEditPage() {
         workOrderNo: workOrderNo || null,
         requestedById,
         remark,
-        items: items.map((it, idx) => ({
+        items: lines.map((it, idx) => ({
           id: it.id,
           fromMaterialProfile: it.fromMaterialProfile,
           materialProfileId: it.fromMaterialProfile ? it.materialProfileId : null,
@@ -292,7 +301,7 @@ export default function PurchaseRequisitionEditPage() {
           size: it.size || null,
           uomId: it.uomId,
           quantity: Number(it.quantity),
-          cancelQuantity: Number(it.cancelQuantity || 0),
+          cancelQuantity: 0,
           deliveryDate: it.deliveryDate,
           remark: it.remark || null,
           sortOrder: idx,
@@ -341,13 +350,15 @@ export default function PurchaseRequisitionEditPage() {
     const coverage = prQty > 0 ? Math.min(Math.max(poQty / prQty, 0), 1) * 100 : 0;
     return { qtyVal, cancelVal, prQty, poQty, balReq, overOrdered, coverage };
   });
-  const totalQty = lineFigures.reduce((s, f) => s + f.qtyVal, 0);
-  const totalCancel = lineFigures.reduce((s, f) => s + f.cancelVal, 0);
-  const totalPr = lineFigures.reduce((s, f) => s + f.prQty, 0);
-  const totalPo = lineFigures.reduce((s, f) => s + f.poQty, 0);
-  const totalBal = lineFigures.reduce((s, f) => s + f.balReq, 0);
+  // Totals and counts skip blank lines; lineFigures stays index-aligned with items for the editor.
+  const filledItems = items.filter((it) => !isBlankItem(it));
+  const filledFigures = lineFigures.filter((_, i) => !isBlankItem(items[i]));
+  const totalQty = filledFigures.reduce((s, f) => s + f.qtyVal, 0);
+  const totalPr = filledFigures.reduce((s, f) => s + f.prQty, 0);
+  const totalPo = filledFigures.reduce((s, f) => s + f.poQty, 0);
+  const totalBal = filledFigures.reduce((s, f) => s + f.balReq, 0);
   const totalCoverage = totalPr > 0 ? Math.min(Math.max(totalPo / totalPr, 0), 1) * 100 : 0;
-  const requiredBy = items
+  const requiredBy = filledItems
     .map((it) => it.deliveryDate)
     .filter(Boolean)
     .sort()[0];
@@ -524,9 +535,9 @@ export default function PurchaseRequisitionEditPage() {
             title={
               <span className="inline-flex items-center gap-1.5">
                 Requisition Items
-                {items.length > 0 && (
+                {filledItems.length > 0 && (
                   <span className="rounded-full bg-amber-50 px-1.5 text-[11px] font-semibold tabular-nums text-amber-700 ring-1 ring-inset ring-amber-600/15">
-                    {items.length}
+                    {filledItems.length}
                   </span>
                 )}
               </span>
@@ -705,19 +716,6 @@ export default function PurchaseRequisitionEditPage() {
                           </div>
                         </Field>
 
-                        <Field size="sm" label="Cancel Qty">
-                          <input
-                            type="number"
-                            step="0.01"
-                            min="0"
-                            value={it.cancelQuantity}
-                            disabled={readOnly}
-                            onChange={(e) => updateItem(idx, { cancelQuantity: e.target.value })}
-                            className={`${inputSmClass} text-right tabular-nums`}
-                            placeholder="Cancel"
-                          />
-                        </Field>
-
                         <Field size="sm" label="Delivery Date" required>
                           <input
                             type="date"
@@ -790,15 +788,11 @@ export default function PurchaseRequisitionEditPage() {
             <dl className="space-y-2 px-4 py-3 text-[13px]">
               <div className="flex items-center justify-between">
                 <dt className="text-slate-400">Lines</dt>
-                <dd className="tabular-nums text-slate-200">{items.length}</dd>
+                <dd className="tabular-nums text-slate-200">{filledItems.length}</dd>
               </div>
               <div className="flex items-center justify-between">
                 <dt className="text-slate-400">Total qty</dt>
                 <dd className="tabular-nums text-slate-200">{totalQty.toFixed(2)}</dd>
-              </div>
-              <div className="flex items-center justify-between">
-                <dt className="text-slate-400">Cancelled qty</dt>
-                <dd className="tabular-nums text-slate-200">{totalCancel.toFixed(2)}</dd>
               </div>
               <div className="flex items-center justify-between">
                 <dt className="text-slate-400">PR qty</dt>
@@ -845,10 +839,6 @@ export default function PurchaseRequisitionEditPage() {
               <li className="flex gap-2">
                 <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-sky-500" />
                 Supplier, unit price and amount are captured on the PO, not the PR.
-              </li>
-              <li className="flex gap-2">
-                <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-sky-500" />
-                Use Cancel Qty for items you decide not to buy.
               </li>
             </ul>
           </Card>
