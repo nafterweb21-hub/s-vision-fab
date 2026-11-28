@@ -3,7 +3,7 @@
 import { prisma } from "@/lib/prisma";
 import { revalidatePath } from "next/cache";
 
-import { nextDocumentNo, getPreviewNextDocumentNo } from "@/lib/document-numbering";
+import { nextDocumentNo, requestedSequence } from "@/lib/document-numbering";
 
 export interface CustomerProfileInput {
   customerCode?: string;
@@ -14,6 +14,8 @@ export interface CustomerProfileInput {
   roNumber?: string;
   pan?: string;
   placeOfSupply?: string;
+  /** Set on create when the user typed over the suggested customer code. */
+  docSequence?: number;
 }
 
 export interface ContactPersonInput {
@@ -36,15 +38,6 @@ const CUSTOMER_PATH = "/dashboard/admin/master-profile/customer";
 // ==========================================
 // 1. CUSTOMER PROFILE CRUD ACTIONS
 // ==========================================
-
-export async function getCustomerCodePreview() {
-  try {
-    return await getPreviewNextDocumentNo("CUSTOMER");
-  } catch (error) {
-    console.error("Failed to fetch customer code preview:", error);
-    return "";
-  }
-}
 
 export async function getCustomerProfiles() {
   try {
@@ -126,7 +119,7 @@ export async function createCustomerProfile(data: CustomerProfileInput) {
         return existing !== null;
       };
       
-      const generatedCode = await nextDocumentNo(tx, "CUSTOMER", { isTaken });
+      const generatedCode = await nextDocumentNo(tx, "CUSTOMER", { isTaken, sequence: requestedSequence(data) });
 
       return await tx.customerProfile.create({
         data: {

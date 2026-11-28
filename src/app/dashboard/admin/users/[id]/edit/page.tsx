@@ -26,6 +26,7 @@ export default async function EditUserPage({ params }: { params: Promise<{ id: s
     role: user.role,
     isActive: user.isActive,
     employeeId: user.employeeId || "",
+    terminalSeeAll: user.terminalSeeAll,
   };
 
   return <UserFormClient currentUserId={session.user.id} initialData={initialData} />;

@@ -2,6 +2,7 @@ import { prisma } from "@/lib/prisma";
 import WorkOrderList from "./components/WorkOrderList";
 import { auth } from "@/lib/auth";
 import { canCreate } from "@/lib/access";
+import { getPartNosForWorkOrders } from "@/lib/work-order-part";
 
 /** Most work orders the list loads at once. */
 const LIST_LIMIT = 500;
@@ -79,6 +80,8 @@ export default async function WorkOrdersPage() {
       errorMsg = err instanceof Error ? err.message : (typeof err === 'string' ? err : "Failed to load work orders from database.");
     }
 
+    const partNos = await getPartNosForWorkOrders((workOrders || []).map((wo: any) => wo.workOrderNo).filter(Boolean));
+
     const enrichedWorkOrders = (workOrders || []).filter(Boolean).map((wo: any) => {
       let producedQty = 0;
       let rejectedQty = 0;
@@ -135,6 +138,7 @@ export default async function WorkOrdersPage() {
         date: wo.date ? new Date(wo.date).toISOString() : null,
         customerName: wo.customer?.customerName || wo.CustomerProfile?.customerName || "-",
         jobDescription: wo.jobDescription || "-",
+        partNo: partNos.get(wo.workOrderNo) ?? "",
         deliveryDate: wo.deliveryDate ? new Date(wo.deliveryDate).toISOString() : null,
         uom: wo.uom || "",
         status: derivedStatus,

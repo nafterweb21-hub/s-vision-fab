@@ -36,7 +36,7 @@ function fmtDuration(minutes: number) {
   return h ? `${h}h ${t % 60}m` : `${t}m`;
 }
 
-export default function TerminalClient({ support, loggedInEmployee, initialSessions = [], initialRecentCompletes = [], initialAvailable = [], completedTotal = 0 }: { support: Support, loggedInEmployee?: any | null, initialSessions?: any[], initialRecentCompletes?: any[], initialAvailable?: any[], completedTotal?: number }) {
+export default function TerminalClient({ support, loggedInEmployee, initialSessions = [], initialRecentCompletes = [], initialAvailable = [], completedTotal = 0, seeAll = false }: { support: Support, loggedInEmployee?: any | null, initialSessions?: any[], initialRecentCompletes?: any[], initialAvailable?: any[], completedTotal?: number, seeAll?: boolean }) {
   const router = useRouter();
   const [isScanInOpen, setIsScanInOpen] = useState(false);
   const [activeSessions, setActiveSessions] = useState<any[]>(initialSessions);
@@ -128,7 +128,9 @@ export default function TerminalClient({ support, loggedInEmployee, initialSessi
     return () => window.removeEventListener("popstate", handlePopState);
   }, [isScanInOpen]);
 
-  const openScanInModal = () => {
+  const [scanInPresetWo, setScanInPresetWo] = useState<string | null>(null);
+  const openScanInModal = (presetWorkOrderNo?: string) => {
+    setScanInPresetWo(presetWorkOrderNo ?? null);
     // Push a dummy state to history so the back button just pops this state instead of navigating away
     window.history.pushState({ modal: "scan-in" }, "");
     setIsScanInOpen(true);
@@ -157,10 +159,10 @@ export default function TerminalClient({ support, loggedInEmployee, initialSessi
   const [selectedSessionId, setSelectedSessionId] = useState<string>("");
 
   // Scan Out dialog: Employee ID → job → quantity. A linked operator is fixed to themselves;
-  // a shared/admin login types or scans the operator's Employee ID.
+  // a shared/admin login (or a "see all" admin) types or scans the operator's Employee ID.
   const [isScanOutOpen, setIsScanOutOpen] = useState(false);
   const scanOutLockedEmployee =
-    loggedInEmployee?.id && loggedInEmployee.code !== "UNLINKED_USER"
+    !seeAll && loggedInEmployee?.id && loggedInEmployee.code !== "UNLINKED_USER"
       ? { id: loggedInEmployee.id, name: loggedInEmployee.name, code: loggedInEmployee.code }
       : null;
 
@@ -239,6 +241,11 @@ export default function TerminalClient({ support, loggedInEmployee, initialSessi
 
   // One tap starts a session for the signed-in operator; the server re-checks sequence, designation and identity.
   async function handleStartAvailable(s: any) {
+    // "See all" admins view every step but start it for the operator who will run it.
+    if (seeAll) {
+      openScanInModal(s.workOrderNo);
+      return;
+    }
     if (!loggedInEmployee?.id || loggedInEmployee.code === "UNLINKED_USER") {
       hotToast.error("Your account is not linked to an employee, so it cannot start sessions.");
       return;
@@ -380,7 +387,7 @@ export default function TerminalClient({ support, loggedInEmployee, initialSessi
             </div>
           </div>
           <button 
-            onClick={openScanInModal}
+            onClick={() => openScanInModal()}
             className="font-bold rounded-lg md:rounded-2xl px-2 py-1.5 md:px-6 md:py-3 flex items-center justify-center gap-1 md:gap-2 transition-colors shadow-sm md:shadow-lg bg-cyan-500 hover:bg-cyan-400 text-white shadow-cyan-500/20 flex-1 md:flex-none md:w-auto whitespace-nowrap text-[10px] md:text-base"
           >
             <Plus size={16} strokeWidth={3} className="md:w-[18px] md:h-[18px]" />
@@ -434,7 +441,7 @@ export default function TerminalClient({ support, loggedInEmployee, initialSessi
                       disabled={startingKey !== null}
                       className="shrink-0 px-3 py-2 md:px-4 rounded-lg md:rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-[10px] md:text-xs font-bold uppercase tracking-wider transition-colors active:scale-95 disabled:opacity-50"
                     >
-                      {startingKey === s.key ? "Starting..." : "Start"}
+                      {startingKey === s.key ? "Starting..." : seeAll ? "Assign" : "Start"}
                     </button>
                   </div>
                 ))
@@ -1045,6 +1052,8 @@ export default function TerminalClient({ support, loggedInEmployee, initialSessi
         support={support} 
         onSuccess={handleScanInSuccess}
         loggedInEmployeeId={loggedInEmployee?.id}
+        canPickOperator={seeAll}
+        presetWorkOrderNo={scanInPresetWo}
         onScanOutRequest={handleIntakeScanOutRequest}
       />
       {isScanOutOpen && (

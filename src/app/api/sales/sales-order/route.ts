@@ -1,7 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { nextDocumentNo } from "@/lib/document-numbering";
+import { nextDocumentNo, requestedSequence } from "@/lib/document-numbering";
 
 export async function GET(request: Request) {
   try {
@@ -76,6 +76,7 @@ export async function POST(request: Request) {
     const order = await prisma.$transaction(async (tx) => {
     const orderNo = await nextDocumentNo(tx as any, "SALES_ORDER", {
       isTaken: async (no) => (await tx.salesOrder.count({ where: { orderNo: no } })) > 0,
+      sequence: requestedSequence(body),
     });
 
     let finalCustomerId = orderData.customerId;

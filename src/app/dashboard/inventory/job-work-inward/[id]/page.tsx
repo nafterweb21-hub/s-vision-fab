@@ -10,15 +10,18 @@ import { canCreate, canEdit, canView } from "@/lib/access";
 import { SearchableSelect } from "@/components/SearchableSelect";
 import {
   Card,
+  DocumentNoField,
   Field,
   StatusBadge,
   buttonClass,
   iconButtonDangerClass,
   inputClass,
   inputSmClass,
+  readOnlyClass,
   selectTriggerClass,
   selectTriggerSmClass,
   type Tone,
+  useNextDocumentNo,
 } from "@/components/form-ui";
 import { ErrorBlock, LoadingBlock } from "@/components/purchasing/DocListParts";
 
@@ -77,6 +80,8 @@ export default function JobWorkInwardFormPage() {
   const { id } = useParams<{ id: string }>();
   const router = useRouter();
   const isNew = id === "new";
+  // New documents: prefix | editable sequence | suffix (see Admin → Document Numbering).
+  const docNo = useNextDocumentNo("JOB_WORK_INWARD", null, isNew);
 
   const { data: session } = useSession();
   const role = session?.user?.role;
@@ -178,9 +183,13 @@ export default function JobWorkInwardFormPage() {
     if (filled.some((l) => !l.uomId)) return toast.error("Every line needs a UOM");
     if (filled.some((l) => !(Number(l.quantity) > 0))) return toast.error("Every line needs a quantity greater than zero");
 
+    const resolved = isNew ? docNo.resolve() : {};
+    if (resolved.error) return toast.error(resolved.error);
+
     setSaving(true);
     try {
       const payload = {
+        docSequence: resolved.docSequence,
         date,
         customerId,
         workOrderNo: workOrderNo || null,
@@ -283,6 +292,21 @@ export default function JobWorkInwardFormPage() {
       <fieldset disabled={readOnly} className="space-y-4">
         <Card icon={ClipboardList} tone="emerald" title="Receipt details" description="Who sent the material, against which document, and who received it">
           <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+            <Field label="Inward No" required={isNew}>
+              <DocumentNoField
+                docNo={docNo}
+                label="Inward number"
+                fallback={
+                  <input
+                    type="text"
+                    value={existing?.jwiNo ?? "Assigned on save"}
+                    readOnly
+                    disabled
+                    className={`${readOnlyClass} font-mono`}
+                  />
+                }
+              />
+            </Field>
             <Field label="Date" required htmlFor="jwi-date">
               <input id="jwi-date" type="date" value={date} onChange={(e) => setDate(e.target.value)} className={inputClass} />
             </Field>

@@ -36,6 +36,9 @@ import {
   selectTriggerClass,
   textareaClass,
   type Tone,
+  DocumentNoField,
+  readOnlyClass,
+  useNextDocumentNo,
 } from "@/components/form-ui";
 import { getGoodsReturnFormData, submitGoodsReturn, voidGoodsReturn } from "../actions";
 export default function GoodsReturnFormPage() {
@@ -55,6 +58,8 @@ export default function GoodsReturnFormPage() {
   // Header form state
   const [rtnDate, setRtnDate] = useState(new Date().toISOString().slice(0, 10));
   const [companyId, setCompanyId] = useState("");
+  // New documents: prefix | editable sequence | suffix (see Admin → Document Numbering).
+  const docNo = useNextDocumentNo("GOODS_RETURN", companyId, isNew);
   const [supplierId, setSupplierId] = useState("");
   const [purchaseOrderId, setPurchaseOrderId] = useState("");
   const [goodsReceiveId, setGoodsReceiveId] = useState("");
@@ -232,7 +237,11 @@ export default function GoodsReturnFormPage() {
         );
       }
 
+      const numbering = isNew ? docNo.resolve() : {};
+      if (numbering.error) throw new Error(numbering.error);
+
       const payload = {
+        docSequence: numbering.docSequence,
         rtnDate,
         companyId,
         supplierId,
@@ -427,6 +436,17 @@ export default function GoodsReturnFormPage() {
       <div className="grid min-w-0 grid-cols-1 gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
         <Card icon={FileText} tone="rose" title="Return details" description="Supplier, then the PO and the submitted GR to return against" className="h-full">
           <div className="grid grid-cols-1 gap-x-4 gap-y-3 sm:grid-cols-2 lg:grid-cols-3">
+            <Field label="Return No" required={isNew}>
+              <DocumentNoField
+                docNo={docNo}
+                label="Goods return number"
+                fallback={
+                  <div className={`${readOnlyClass} flex items-center font-mono`}>
+                    {existing?.rtnNo || (isNew ? "Select a company" : "—")}
+                  </div>
+                }
+              />
+            </Field>
             <Field label="Company" required className="sm:col-span-2">
               <SearchableSelect
                 value={companyId}

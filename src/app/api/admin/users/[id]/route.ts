@@ -63,6 +63,7 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
     }
     data.isActive = body.isActive;
   }
+  if (typeof body.terminalSeeAll === "boolean") data.terminalSeeAll = body.terminalSeeAll;
   if (body.employeeId === null || typeof body.employeeId === "string") {
     data.employeeId = body.employeeId || null;
   }

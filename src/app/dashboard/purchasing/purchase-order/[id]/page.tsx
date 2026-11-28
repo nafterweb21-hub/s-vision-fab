@@ -43,6 +43,8 @@ import {
   selectTriggerClass,
   selectTriggerSmClass,
   textareaClass,
+  DocumentNoField,
+  useNextDocumentNo,
 } from "@/components/form-ui";
 import { poApprovalStage, poReceiveLabel, poReceiveTone, poStatusTone } from "../po-status";
 import { ApprovalStep, ReceiveTrack } from "@/components/purchasing/PoStatusPanels";
@@ -159,6 +161,8 @@ export default function PurchaseOrderEditPage() {
   const [meta, setMeta] = useState<Meta>({});
 
   const [companyId, setCompanyId] = useState("");
+  // New POs: prefix | editable sequence | suffix (see Admin → Document Numbering).
+  const docNo = useNextDocumentNo("PURCHASE_ORDER", companyId, isNew);
   const [date, setDate] = useState<string>(new Date().toISOString().slice(0, 10));
   const [workOrderNo, setWorkOrderNo] = useState("");
   const [purchaseRequisitionId, setPurchaseRequisitionId] = useState("");
@@ -512,9 +516,13 @@ export default function PurchaseOrderEditPage() {
       }
     }
 
+    const numbering = isNew ? docNo.resolve() : {};
+    if (numbering.error) return setError(numbering.error);
+
     setSaving(true);
     try {
       const payload = {
+        docSequence: numbering.docSequence,
         ...shipTo,
         companyId,
         supplierId,
@@ -729,6 +737,17 @@ export default function PurchaseOrderEditPage() {
           {/* Order details */}
           <Card icon={FileText} tone="indigo" title="Order details" description="Company, purchaser, source PR, work order and currency">
             <div className="grid gap-x-4 gap-y-3 sm:grid-cols-2 lg:grid-cols-4">
+              <Field label="PO No" required={isNew}>
+                <DocumentNoField
+                  docNo={docNo}
+                  label="Purchase order number"
+                  fallback={
+                    <div className={`${readOnlyClass} flex items-center font-mono`}>
+                      {meta.poNo || (isNew ? "Select a company" : "—")}
+                    </div>
+                  }
+                />
+              </Field>
               <Field label="Company" required className="sm:col-span-2">
                 <SearchableSelect
                   value={companyId}

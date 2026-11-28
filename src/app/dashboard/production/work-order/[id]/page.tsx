@@ -7,6 +7,7 @@ import WorkOrderHeader from "../components/WorkOrderHeader";
 import WorkOrderShell, { fmtWoDate } from "../components/WorkOrderShell";
 import { getUomList } from "../actions";
 import DeliveryLabelModal from "./DeliveryLabelModal";
+import { getPartNoForWorkOrder } from "@/lib/work-order-part";
 
 const QC_TONE: Record<string, Tone> = { Approved: "emerald", Rejected: "rose" };
 
@@ -30,7 +31,7 @@ export default async function WorkOrderDetailPage({ params }: { params: Promise<
 
   if (!workOrder) notFound();
 
-  const uoms = await getUomList();
+  const [uoms, partNo] = await Promise.all([getUomList(), getPartNoForWorkOrder(workOrder.workOrderNo)]);
 
   // The real status drives the workflow buttons. Flag (rather than hide) a WO that is Completed
   // while some routing steps are still open, so its actions still match what the server allows.
@@ -40,7 +41,7 @@ export default async function WorkOrderDetailPage({ params }: { params: Promise<
     !workOrder.inProcesses.every((ip) => ip.routingProcesses.length > 0 && ip.routingProcesses.every((rp) => rp.status === "Completed"));
 
   // Decimals / Dates → plain JSON for the client components.
-  const wo = JSON.parse(JSON.stringify(workOrder));
+  const wo = { ...JSON.parse(JSON.stringify(workOrder)), partNo };
   const qty = Number(workOrder.quantity || 0);
   const qcTiles: { label: string; value: number; tone: string }[] = [
     { label: "Accepted", value: Number(workOrder.acceptedQty || 0), tone: "text-emerald-700" },

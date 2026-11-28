@@ -1,6 +1,6 @@
 import { SearchableSelect } from "@/components/SearchableSelect";
 import { toast as hotToast } from "react-hot-toast";
-import { useState, useMemo, useTransition, useEffect } from "react";
+import { useState, useMemo, useTransition, useEffect, useRef } from "react";
 import { ArrowLeft, Monitor, QrCode, Search, Calendar, Clock, Send, Package, ChevronDown, LogOut } from "lucide-react";
 import CameraScanner from "./CameraScanner";
 import { lookupWorkOrder, scanIn, scanOutQuick } from "../actions";
@@ -16,10 +16,14 @@ type ProductionIntakeProps = {
   support: Support;
   onSuccess: () => void;
   loggedInEmployeeId?: string | null;
+  /** "See all" admins start work for other operators, so they get the picker even when linked. */
+  canPickOperator?: boolean;
+  /** Opens straight onto this work order (e.g. tapped from the Available list). */
+  presetWorkOrderNo?: string | null;
   onScanOutRequest?: (routingProcessProfileId: string, employeeId: string, inProcessId: string, mainProcessId: string) => void;
 };
 
-export default function ProductionIntake({ isOpen, onClose, support, onSuccess, loggedInEmployeeId, onScanOutRequest }: ProductionIntakeProps) {
+export default function ProductionIntake({ isOpen, onClose, support, onSuccess, loggedInEmployeeId, canPickOperator = false, presetWorkOrderNo, onScanOutRequest }: ProductionIntakeProps) {
   const [woNo, setWoNo] = useState("");
   const [wo, setWo] = useState<any>(null);
   const [error, setError] = useState("");
@@ -42,12 +46,14 @@ export default function ProductionIntake({ isOpen, onClose, support, onSuccess, 
   });
 
   const allInProcesses = useMemo<any[]>(() => wo?.inProcesses ?? [], [wo]);
+  // Once someone picks the operator by hand, the step's assignee no longer overrides that choice.
+  const operatorPickedByHand = useRef(false);
 
   // A signed-in operator who is linked to an employee always works as themselves.
-  // Accounts with no linked employee (e.g. admin) keep the manual picker.
+  // Accounts with no linked employee, and "see all" admins, keep the manual picker.
   const lockedEmployee = useMemo(
-    () => (loggedInEmployeeId ? support.employees.find((e) => e.id === loggedInEmployeeId) ?? null : null),
-    [support.employees, loggedInEmployeeId],
+    () => (loggedInEmployeeId && !canPickOperator ? support.employees.find((e) => e.id === loggedInEmployeeId) ?? null : null),
+    [support.employees, loggedInEmployeeId, canPickOperator],
   );
 
   const selectedEmployee = useMemo(() => {
@@ -178,7 +184,7 @@ export default function ProductionIntake({ isOpen, onClose, support, onSuccess, 
         const matchingRp = (chosenIp?.routingProcesses ?? []).find(
           (r: any) => r.routingProcess?.id === rp && r.mainProcessId === mp && visibleRowIds.has(r.id)
         );
-        if (matchingRp?.assignedEmployeeId && !lockedEmployee) {
+        if (matchingRp?.assignedEmployeeId && !lockedEmployee && !operatorPickedByHand.current) {
           employeeId = matchingRp.assignedEmployeeId;
         }
       }
@@ -191,11 +197,19 @@ export default function ProductionIntake({ isOpen, onClose, support, onSuccess, 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [wo, inProcessOptions, visibleRowIds]);
 
+  useEffect(() => {
+    if (!isOpen || !presetWorkOrderNo) return;
+    setWoNo(presetWorkOrderNo);
+    lookup(presetWorkOrderNo);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isOpen, presetWorkOrderNo]);
+
   function lookup(searchStr?: string) {
     setError("");
     const target = searchStr || woNo.trim();
     if (!target) return;
     
+    operatorPickedByHand.current = false;
     startTransition(async () => {
       const res = await lookupWorkOrder(target);
       if (!res.ok) {
@@ -576,7 +590,10 @@ export default function ProductionIntake({ isOpen, onClose, support, onSuccess, 
                   <Select
                     label="Employee"
                     value={inForm.employeeId}
-                    onChange={(v) => setInForm({ ...inForm, employeeId: v })}
+                    onChange={(v) => {
+                      operatorPickedByHand.current = true;
+                      setInForm({ ...inForm, employeeId: v });
+                    }}
                     dropdownPosition="top"
                     options={support.employees.map((e) => ({
                       id: e.id,

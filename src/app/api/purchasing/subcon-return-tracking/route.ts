@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { Prisma } from "@/generated/prisma";
-import { nextDocumentNo } from "@/lib/document-numbering";
+import { nextDocumentNo, requestedSequence } from "@/lib/document-numbering";
 import { assertReturnWithinSrf, ReturnQtyError } from "@/lib/subcon-reject";
 import { recomputeRoutingSubconReceivedForSrf } from "@/lib/subcon-receipt";
 import { recomputePoReceiveStatus } from "@/lib/po-receive-status";
@@ -99,6 +99,7 @@ export async function POST(request: Request) {
       // is only held for the life of the transaction.
       const srtNo = await nextDocumentNo(tx, "SUBCON_RETURN_TRACKING", {
         companyId,
+        sequence: requestedSequence(data),
         isTaken: async (no) =>
           (await tx.subconReturnTracking.count({ where: { srtNo: no } })) > 0,
       });
@@ -156,6 +157,10 @@ export async function POST(request: Request) {
     return NextResponse.json(newSrt, { status: 201 });
   } catch (error: any) {
     if (error instanceof ReturnQtyError) {
+      return NextResponse.json({ error: error.message }, { status: 400 });
+    }
+    // A number the user typed that is taken or invalid (from nextDocumentNo).
+    if (error instanceof Error && /already in use|must be a whole number/.test(error.message)) {
       return NextResponse.json({ error: error.message }, { status: 400 });
     }
     console.error("Error creating Subcon Return Tracking:", error);

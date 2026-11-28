@@ -14,6 +14,8 @@ export type TrackingConfig = {
   /** Document prefix shown in headers (SRT / SRJ). */
   short: string;
   noField: "srtNo" | "srjNo";
+  /** Document-numbering type (Admin → Document Numbering). */
+  docType: "SUBCON_RETURN_TRACKING" | "SUBCON_REJECT_TRACKING";
   dateField: "srtDate" | "srjDate";
   qtyField: "returnedQty" | "rejectedQty";
   qtyLabel: string;
@@ -31,6 +33,7 @@ export const TRACKING_KINDS: Record<TrackingKind, TrackingConfig> = {
     noun: "Subcon Return Tracking",
     short: "SRT",
     noField: "srtNo",
+    docType: "SUBCON_RETURN_TRACKING",
     dateField: "srtDate",
     qtyField: "returnedQty",
     qtyLabel: "Returned Qty",
@@ -46,6 +49,7 @@ export const TRACKING_KINDS: Record<TrackingKind, TrackingConfig> = {
     noun: "Subcon Reject Tracking",
     short: "SRJ",
     noField: "srjNo",
+    docType: "SUBCON_REJECT_TRACKING",
     dateField: "srjDate",
     qtyField: "rejectedQty",
     qtyLabel: "Rejected Qty",

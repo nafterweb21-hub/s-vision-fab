@@ -37,6 +37,7 @@ import {
 import {
   Badge,
   Card,
+  DocumentNoField,
   EmptyState,
   Field,
   MetaChip,
@@ -51,8 +52,10 @@ import {
   selectTriggerSmClass,
   textareaClass,
   textareaSmClass,
+  useNextDocumentNo,
 } from "@/components/form-ui";
-import { getInvoiceFormData, getPendingDOs, getDOItemsForInvoice, getSalesOrdersForInvoice, getCompletedWorkOrdersForSO, getInvoice, createInvoice, updateInvoice, reviseInvoice, submitInvoice, voidInvoice } from "../invoice.actions";
+import { getInvoiceFormData, getPendingDOs, getDOItemsForInvoice, getSalesOrdersForInvoice, getCompletedWorkOrdersForCustomer, getInvoice, createInvoice, updateInvoice, reviseInvoice, submitInvoice, voidInvoice } from "../invoice.actions";
+import { WoCombobox, type InvoiceWoOption } from "./WoCombobox";
 import { PAYMENT_TONE, einvoiceTone, invoicePaymentState, invoiceStatusTone, invoiceReviseBlockReason, invoiceVoidBlockReason, isInvoiceOverdue, normalizeInvoiceStatus } from "../inv-status";
 
 function fmtDate(value: string | Date | null | undefined): string {
@@ -60,6 +63,15 @@ function fmtDate(value: string | Date | null | undefined): string {
   const d = new Date(value);
   if (Number.isNaN(d.getTime())) return "—";
   return d.toLocaleDateString(undefined, { day: "2-digit", month: "short", year: "numeric" });
+}
+
+/** The text a bank profile fills into the invoice's Bank Details box. */
+function bankDetailsText(bank: any) {
+  return `Bank Name: ${bank.bankName}
+Account Name: ${bank.accountName}
+Account No: ${bank.accountNo}
+IFSC: ${bank.swiftCode || ""}
+Branch: ${bank.branchCode || ""}`.trim();
 }
 
 export default function InvoiceFormPage() {
@@ -119,11 +131,16 @@ export default function InvoiceFormPage() {
   const [pendingDOs, setPendingDOs] = useState<any[]>([]);
   // Optional Sales Order reference and its completed WOs (suggested in the line-item WO field).
   const [salesOrders, setSalesOrders] = useState<any[]>([]);
-  const [soWorkOrders, setSoWorkOrders] = useState<any[]>([]);
+  // Completed, not-yet-invoiced WOs of the selected customer (any Sales Order) for the line WO type-ahead.
+  const [customerWorkOrders, setCustomerWorkOrders] = useState<InvoiceWoOption[]>([]);
   const [errorMsg, setErrorMsg] = useState("");
   const [status, setStatus] = useState("Draft");
   const [revision, setRevision] = useState(0);
   const [differentShipTo, setDifferentShipTo] = useState(false);
+  // Bank profile last picked in "Select Bank Template" (UI only; the invoice stores the text).
+  const [bankTemplateId, setBankTemplateId] = useState("");
+  // New invoices: prefix | editable sequence | suffix (see Admin → Document Numbering).
+  const docNo = useNextDocumentNo("INVOICE", formData.companyId, !isEdit);
 
   const consigneeReset = {
     consigneeName: "",
@@ -142,6 +159,7 @@ export default function InvoiceFormPage() {
   useEffect(() => {
     fetchData();
   }, [id]);
+
 
   const fetchData = async () => {
     try {
@@ -169,6 +187,7 @@ export default function InvoiceFormPage() {
           doIds: data.deliveryOrders.map((doLink: any) => doLink.deliveryOrderId),
           items: data.items.map((item: any) => ({
              ...item,
+             partNo: item.part?.partNo || "",
              description: item.description || item.part?.description || item.part?.partNo || item.workOrder?.jobDescription || "",
              amount: Math.round((Number(item.amount) || 0) * 100) / 100,
              unitPrice: Math.round((Number(item.unitPrice) || 0) * 100) / 100,
@@ -178,6 +197,19 @@ export default function InvoiceFormPage() {
              taxAmount: Math.round((Number(item.taxAmount) || 0) * 100) / 100
           }))
         });
+        // Bank & payment term: keep what was saved; fill blanks from the Master Profile defaults.
+        const banks = metaRes.data?.banks || [];
+        const savedBank = data.bankDetails
+          ? banks.find((b: any) => bankDetailsText(b) === data.bankDetails.trim())
+          : banks.find((b: any) => b.isDefault);
+        if (savedBank) setBankTemplateId(savedBank.id);
+        if (!data.bankDetails && savedBank) {
+          setFormData((p: any) => ({ ...p, bankDetails: bankDetailsText(savedBank) }));
+        }
+        if (!data.paymentTermId) {
+          const defTerm = metaRes.data?.paymentTerms?.find((t: any) => t.isDefault);
+          if (defTerm) setFormData((p: any) => ({ ...p, paymentTermId: defTerm.id }));
+        }
         setStatus(data.status);
         setRevision(data.revision);
         setDifferentShipTo(hasDifferentShipTo(data));
@@ -185,13 +217,13 @@ export default function InvoiceFormPage() {
         if (data.customerId) {
            const [soRes, woRes] = await Promise.all([
              getSalesOrdersForInvoice(data.customerId),
-             data.salesOrderId ? getCompletedWorkOrdersForSO(data.salesOrderId) : Promise.resolve(null),
+             getCompletedWorkOrdersForCustomer(data.customerId, id),
            ]);
            const orders = soRes.success ? (soRes.data || []) : [];
            // Keep the saved SO selectable even if it has since been voided/revised.
            if (data.salesOrder && !orders.some((o: any) => o.id === data.salesOrder.id)) orders.push(data.salesOrder);
            setSalesOrders(orders);
-           setSoWorkOrders(woRes?.success ? (woRes.data || []) : []);
+           setCustomerWorkOrders(woRes.success ? (woRes.data || []) : []);
 
            const doRes = await getPendingDOs(data.customerId, id);
            const linkedDOs = (data.deliveryOrders || []).map((l: any) => l.deliveryOrder).filter(Boolean);
@@ -212,6 +244,16 @@ export default function InvoiceFormPage() {
         const defCurr = metaRes.data?.currencies?.find((c: any) => c.isDefault);
         if (defCurr) {
           setFormData((p: any) => ({ ...p, currencyId: defCurr.id, exchangeRate: Number(defCurr.exchangeRate) }));
+        }
+        // Default bank account and payment term (Master Profiles) — the user can still change either.
+        const defBank = metaRes.data?.banks?.find((b: any) => b.isDefault);
+        if (defBank) {
+          setBankTemplateId(defBank.id);
+          setFormData((p: any) => ({ ...p, bankDetails: bankDetailsText(defBank) }));
+        }
+        const defTerm = metaRes.data?.paymentTerms?.find((t: any) => t.isDefault);
+        if (defTerm) {
+          setFormData((p: any) => ({ ...p, paymentTermId: defTerm.id }));
         }
       }
     } catch (err: any) {
@@ -268,31 +310,30 @@ export default function InvoiceFormPage() {
       salesOrderId: "",
     }));
     setDifferentShipTo(false);
-    setSoWorkOrders([]);
+    setCustomerWorkOrders([]);
 
-    // Fetch DOs and Sales Orders
+    // Fetch DOs, Sales Orders and the customer's completed WOs
     if (customerId) {
-      const [doRes, soRes] = await Promise.all([
+      const [doRes, soRes, woRes] = await Promise.all([
         getPendingDOs(customerId, isEdit ? id! : undefined),
         getSalesOrdersForInvoice(customerId),
+        getCompletedWorkOrdersForCustomer(customerId, isEdit ? id! : undefined),
       ]);
       setPendingDOs(doRes.success ? (doRes.data || []) : []);
       setSalesOrders(soRes.success ? (soRes.data || []) : []);
+      setCustomerWorkOrders(woRes.success ? (woRes.data || []) : []);
+      if (!woRes.success) setErrorMsg(woRes.error || "Failed to load completed work orders");
     } else {
       setPendingDOs([]);
       setSalesOrders([]);
     }
   };
 
-  const handleSalesOrderChange = async (salesOrderId: string) => {
-    setFormData((prev: any) => ({ ...prev, salesOrderId }));
-    if (!salesOrderId) {
-      setSoWorkOrders([]);
-      return;
-    }
-    const res = await getCompletedWorkOrdersForSO(salesOrderId);
-    setSoWorkOrders(res.success ? (res.data || []) : []);
-    if (!res.success) setErrorMsg(res.error || "Failed to load work orders for the Sales Order");
+  // Sales Order is only a header reference; WO suggestions cover every SO of the customer.
+  const handleSalesOrderChange = (salesOrderId: string) => {
+    // The Sales Order's agreed payment term takes over from the default.
+    const so = salesOrders.find((o: any) => o.id === salesOrderId);
+    setFormData((prev: any) => ({ ...prev, salesOrderId, ...(so?.paymentTermId ? { paymentTermId: so.paymentTermId } : {}) }));
   };
 
   const handleContactChange = (contactId: string) => {
@@ -325,14 +366,10 @@ export default function InvoiceFormPage() {
 
 
   const handleBankChange = (bankId: string) => {
+    setBankTemplateId(bankId);
     const bank = metadata.banks?.find((b: any) => b.id === bankId);
     if (bank) {
-      const text = `Bank Name: ${bank.bankName}
-Account Name: ${bank.accountName}
-Account No: ${bank.accountNo}
-IFSC: ${bank.swiftCode || ""}
-Branch: ${bank.branchCode || ""}`;
-      setFormData((prev: any) => ({ ...prev, bankDetails: text.trim() }));
+      setFormData((prev: any) => ({ ...prev, bankDetails: bankDetailsText(bank) }));
     }
   };
 
@@ -427,33 +464,15 @@ Branch: ${bank.branchCode || ""}`;
     const newItems = [...formData.items];
     newItems[index] = { ...newItems[index], [field]: value };
     
+    if (field === "workOrderNo" && !String(value).trim() && formData.doIds.length === 0) {
+      newItems[index].partId = null;
+      newItems[index].partNo = "";
+    }
+
     if (field === "partId") {
       const part = metadata.parts?.find((p: any) => p.id === value);
       if (part) {
         newItems[index].description = part.description || part.partNo || newItems[index].description;
-      }
-    }
-
-    // Picking a completed WO of the selected Sales Order pre-fills the line.
-    // A fresh line (no description / price yet) takes everything; otherwise only
-    // the empty fields are filled so typed values are never overwritten.
-    if (field === "workOrderNo") {
-      const wo = soWorkOrders.find((w: any) => w.workOrderNo === String(value).trim());
-      if (wo) {
-        const line = newItems[index];
-        const fresh = !line.description && !Number(line.unitPrice);
-        if (!line.description) line.description = wo.description;
-        if (!line.uomId) line.uomId = wo.uomId;
-        if (fresh) {
-          if (wo.quantity > 0) line.quantity = wo.quantity;
-          line.unitPrice = wo.unitPrice;
-        }
-        if (!line.taxTypeId && wo.taxTypeId) {
-          const tax = metadata.taxes.find((t: any) => t.id === wo.taxTypeId);
-          line.taxTypeId = wo.taxTypeId;
-          line.taxRate = tax ? Number(tax.taxRate) : wo.taxRate;
-        }
-        line.amount = Math.round(((Number(line.quantity) || 0) * (Number(line.unitPrice) || 0)) * 100) / 100;
       }
     }
 
@@ -476,6 +495,37 @@ Branch: ${bank.branchCode || ""}`;
 
     const totals = calculateTotals(newItems);
     setFormData((prev: any) => ({ ...prev, items: newItems, ...totals }));
+  };
+
+  // Picking a completed WO on a line (by WO No, customer PO No or description)
+  // fills the whole line from the WO + its Sales Order line, like an Excel lookup.
+  // The header PO No / Sales Order are filled when still empty; lines may come
+  // from different Sales Orders of the same customer.
+  const applyWorkOrder = (index: number, wo: InvoiceWoOption) => {
+    const newItems = [...formData.items];
+    const line = { ...newItems[index], workOrderNo: wo.workOrderNo, partId: wo.partId || null, partNo: wo.partNo || "" };
+    if (wo.description) line.description = wo.description;
+    if (wo.uomId) line.uomId = wo.uomId;
+    if (wo.quantity > 0) line.quantity = wo.quantity;
+    line.unitPrice = wo.unitPrice;
+    if (!line.taxTypeId && wo.taxTypeId) {
+      const tax = metadata.taxes.find((t: any) => t.id === wo.taxTypeId);
+      line.taxTypeId = wo.taxTypeId;
+      line.taxRate = tax ? Number(tax.taxRate) : wo.taxRate;
+    }
+    line.amount = Math.round(((Number(line.quantity) || 0) * (Number(line.unitPrice) || 0)) * 100) / 100;
+    newItems[index] = line;
+
+    if (index === newItems.length - 1) newItems.push(blankItem(newItems.length + 1));
+
+    const totals = calculateTotals(newItems);
+    setFormData((prev: any) => ({
+      ...prev,
+      items: newItems,
+      ...totals,
+      poNo: prev.poNo || wo.poNo || "",
+      salesOrderId: prev.salesOrderId || wo.salesOrderId || "",
+    }));
   };
 
   // Invoice-level tax (optional): picking one copies it onto every line item.
@@ -578,7 +628,21 @@ Branch: ${bank.branchCode || ""}`;
     if (isSez && !payload.taxTypeId && metadata.taxes.length > 0) {
       payload.taxTypeId = metadata.taxes[0].id;
     }
+    if (isSez) {
+      // SEZ: the company's SEZ rate (often 0%) wins over any tax type's rate.
+      const company = metadata.companies?.find((c: any) => c.id === formData.companyId);
+      payload.taxRate = Number(company?.sezTaxRate) || 0;
+    }
     payload.taxTypeId = payload.taxTypeId || null;
+
+    if (!isEdit) {
+      const resolved = docNo.resolve();
+      if (resolved.error) {
+        setErrorMsg(resolved.error);
+        return;
+      }
+      payload.docSequence = resolved.docSequence;
+    }
 
     setLoading(true);
     setErrorMsg("");
@@ -655,6 +719,10 @@ Branch: ${bank.branchCode || ""}`;
   const isSubmitted = status === "Submitted";
   const isOldVersion = status === "Old Version";
 
+  // WOs already on a line of this invoice — hidden from the other lines' suggestions.
+  const usedWorkOrders = new Set<string>(
+    (formData.items || []).map((it: any) => String(it.workOrderNo || "").trim()).filter(Boolean),
+  );
   const selectedCustomer = metadata.customers.find((c: any) => c.id === formData.customerId);
 
   // ---- Display-only derivations (no effect on the payload) ----
@@ -808,8 +876,12 @@ Branch: ${bank.branchCode || ""}`;
           {/* Invoice details */}
           <Card icon={FileText} tone="indigo" title="Invoice details" description="Number, date, company and references">
             <div className="grid gap-x-4 gap-y-3 sm:grid-cols-2 lg:grid-cols-3">
-              <Field label="Invoice No">
-                <input type="text" value={formData.invoiceNo || ""} disabled className={`${readOnlyClass} font-mono`} />
+              <Field label="Invoice No" required={!isEdit}>
+                <DocumentNoField
+                  docNo={docNo}
+                  label="Invoice number"
+                  fallback={<input type="text" value={formData.invoiceNo || ""} disabled className={`${readOnlyClass} font-mono`} />}
+                />
               </Field>
               <Field label="Date" required>
                 <input
@@ -867,7 +939,7 @@ Branch: ${bank.branchCode || ""}`;
                   className={inputClass}
                 />
               </Field>
-              <Field label="Sales Order" help={formData.salesOrderId ? `${soWorkOrders.length} completed WO(s) — pick in the line WO field` : undefined}>
+              <Field label="Sales Order" help={formData.customerId ? `${customerWorkOrders.length} completed WO(s) to bill — type WO / PO No in a line` : undefined}>
                 <SearchableSelect
                   value={formData.salesOrderId || ""}
                   onChange={(e) => handleSalesOrderChange(e.target.value)}
@@ -1240,11 +1312,6 @@ Branch: ${bank.branchCode || ""}`;
               </div>
             ) : (
               <div className="overflow-x-auto">
-                <datalist id="so-completed-wos">
-                  {soWorkOrders.map((wo: any) => (
-                    <option key={wo.workOrderNo} value={wo.workOrderNo}>{wo.description}</option>
-                  ))}
-                </datalist>
                 <table className="w-full min-w-[900px] table-fixed text-left text-[13px]">
                   <colgroup>
                     <col className="w-9" />
@@ -1281,20 +1348,27 @@ Branch: ${bank.branchCode || ""}`;
                           </span>
                         </td>
                         <td className="px-1.5 py-1.5">
-                          <input
-                            type="text"
+                          <WoCombobox
                             value={item.workOrderNo || ""}
-                            onChange={(e) => updateItem(index, "workOrderNo", e.target.value)}
-                            disabled={!isDraft || !!item.partId}
-                            title={item.workOrderNo || ""}
+                            onChange={(v) => updateItem(index, "workOrderNo", v)}
+                            onPick={(wo) => applyWorkOrder(index, wo)}
+                            options={customerWorkOrders.filter(
+                              (wo) => wo.workOrderNo === item.workOrderNo || !usedWorkOrders.has(wo.workOrderNo),
+                            )}
+                            disabled={!isDraft || (!!item.partId && formData.doIds.length > 0)}
                             className={`${inputSmClass} font-mono text-[12px]`}
-                            placeholder="WO No"
-                            list={soWorkOrders.length > 0 ? "so-completed-wos" : undefined}
-                            autoComplete="off"
                           />
                         </td>
                         <td className="px-1.5 py-1.5">
                           <div className="flex flex-col gap-1">
+                            {(() => {
+                              const partNo = item.partNo || (item.partId ? metadata.parts?.find((p: any) => p.id === item.partId)?.partNo : "");
+                              return partNo ? (
+                                <span className="text-[11px] font-medium text-slate-600">
+                                  Part No: <span className="font-mono text-slate-800">{partNo}</span>
+                                </span>
+                              ) : null;
+                            })()}
                             <textarea
                               rows={1}
                               value={item.description || (item.partId ? (metadata.parts.find((p: any) => p.id === item.partId)?.description || metadata.parts.find((p: any) => p.id === item.partId)?.partNo || "") : "")}
@@ -1421,14 +1495,14 @@ Branch: ${bank.branchCode || ""}`;
               <div className="space-y-3">
                 <Field label="Select Bank Template">
                   <SearchableSelect
-                    value=""
+                    value={bankTemplateId}
                     onChange={(e) => handleBankChange(e.target.value)}
                     disabled={!isDraft}
                     className={selectTriggerClass}
                   >
                     <option value="">Select a Bank Profile to auto-fill...</option>
                     {metadata.banks?.map((b: any) => (
-                      <option key={b.id} value={b.id}>{b.bankName} - {b.accountNo}</option>
+                      <option key={b.id} value={b.id}>{b.bankName} - {b.accountNo}{b.isDefault ? " (Default)" : ""}</option>
                     ))}
                   </SearchableSelect>
                 </Field>
@@ -1472,7 +1546,7 @@ Branch: ${bank.branchCode || ""}`;
                 >
                   <option value="">Select Term...</option>
                   {metadata.paymentTerms.map((pt: any) => (
-                    <option key={pt.id} value={pt.id}>{pt.name} ({pt.days} days)</option>
+                    <option key={pt.id} value={pt.id}>{pt.name} ({pt.days} days){pt.isDefault ? " — Default" : ""}</option>
                   ))}
                 </SearchableSelect>
               </Field>

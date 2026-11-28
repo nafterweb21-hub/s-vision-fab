@@ -3,12 +3,14 @@
 import { prisma } from "@/lib/prisma";
 import { revalidatePath } from "next/cache";
 
-import { nextDocumentNo, getPreviewNextDocumentNo } from "@/lib/document-numbering";
+import { nextDocumentNo, requestedSequence } from "@/lib/document-numbering";
 
 export interface SupplierProfileInput {
   supplierCode?: string;
   supplierName: string;
   remarks?: string;
+  /** Set on create when the user typed over the suggested supplier code. */
+  docSequence?: number;
 }
 
 export interface ContactPersonInput {
@@ -31,15 +33,6 @@ const REVALIDATE_PATH = "/dashboard/admin/master-profile/supplier";
 // ==========================================
 // SUPPLIER PROFILE CRUD
 // ==========================================
-
-export async function getSupplierCodePreview() {
-  try {
-    return await getPreviewNextDocumentNo("SUPPLIER");
-  } catch (error) {
-    console.error("Failed to fetch supplier code preview:", error);
-    return "";
-  }
-}
 
 export async function getSupplierProfiles() {
   try {
@@ -90,7 +83,7 @@ export async function createSupplierProfile(input: SupplierProfileInput) {
         return existing !== null;
       };
       
-      const generatedCode = await nextDocumentNo(tx, "SUPPLIER", { isTaken });
+      const generatedCode = await nextDocumentNo(tx, "SUPPLIER", { isTaken, sequence: requestedSequence(input) });
 
       await tx.supplierProfile.create({
         data: {
@@ -126,7 +119,7 @@ export async function createSupplierProfileWithDetails(
         return existing !== null;
       };
       
-      const generatedCode = await nextDocumentNo(tx, "SUPPLIER", { isTaken });
+      const generatedCode = await nextDocumentNo(tx, "SUPPLIER", { isTaken, sequence: requestedSequence(supplierData) });
 
       const supplier = await tx.supplierProfile.create({
         data: {

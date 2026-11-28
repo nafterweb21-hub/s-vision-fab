@@ -2,7 +2,7 @@
 
 import { prisma } from "@/lib/prisma";
 import { revalidatePath } from "next/cache";
-import { nextDocumentNo } from "@/lib/document-numbering";
+import { nextDocumentNo, requestedSequence } from "@/lib/document-numbering";
 import { RecordStatus } from "@/lib/status";
 import { assertWithinOpenQty, poLineBalances, recomputePoReceiveStatus } from "@/lib/po-receive-status";
 import { ensureStockItemsForReceipt } from "@/lib/stock-items";
@@ -18,6 +18,9 @@ function revalidateReceiptViews(id?: string) {
 function toUserFriendlyError(error: any, defaultMsg: string): string {
   if (!error) return defaultMsg;
   const msg = typeof error === "string" ? error : error.message || "";
+
+  // A number the user typed that is already taken: the message names it.
+  if (msg.includes("is already in use") || msg.includes("whole number of 1 or more")) return msg;
 
   if (msg.includes("Argument `company` is missing")) {
     return "Company profile configuration is incomplete. Please re-select the Company.";
@@ -115,6 +118,7 @@ export async function createGoodsReceive(data: any) {
       const grNo = await nextDocumentNo(tx, "GOODS_RECEIVE", {
         companyId: cleanData.companyId,
         isTaken: async (no) => (await tx.goodsReceive.count({ where: { grNo: no } })) > 0,
+        sequence: requestedSequence(data),
       });
 
       return tx.goodsReceive.create({

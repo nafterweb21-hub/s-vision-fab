@@ -2,6 +2,7 @@ import { decodeRouteParam } from "@/lib/work-order-url";
 import { Fragment } from "react";
 import { prisma } from "@/lib/prisma";
 import { notFound } from "next/navigation";
+import { getPartNoForWorkOrder } from "@/lib/work-order-part";
 import PrintToolbar from "@/app/print/PrintToolbar";
 import PrintBarcode from "./PrintBarcode";
 import PrintQRCode from "./PrintQRCode";
@@ -116,6 +117,7 @@ export default async function PrintWorkOrderPage(
   });
 
   if (!wo) notFound();
+  const partNo = await getPartNoForWorkOrder(wo.workOrderNo);
 
   // "Show assigned employee on print" toggle on the WO details card.
   const showAssigned = wo.printAssignedEmployee;
@@ -252,8 +254,10 @@ export default async function PrintWorkOrderPage(
               <td className="v">{wo.quantity?.toString() || "0"} {wo.uom || ""}</td>
             </tr>
             <tr>
+              <td className="k">Part No</td>
+              <td className="v">{partNo || "—"}</td>
               <td className="k">Part Name</td>
-              <td className="v" colSpan={3}>{wo.partName || "—"}</td>
+              <td className="v">{wo.partName || "—"}</td>
             </tr>
             <tr>
               <td className="k">Job Description</td>

@@ -178,6 +178,7 @@ export default function WorkOrderHeader({ wo, openStepsWhileCompleted }: Props) 
             <Info label="Customer" value={wo.customer?.customerName} />
             <Info label="Internal Quotation No" value={wo.internalQuotationNo} mono />
             <Info label="Customer PO Ref" value={wo.customerPoRef} mono />
+            <Info label="Part No" value={wo.partNo} mono />
             <Info label="Project Code" value={wo.projectCode} mono />
             <Info label="Delivery Date" value={fmtWoDate(wo.deliveryDate)} />
             <Info label="Quantity" value={wo.quantity != null ? `${Number(wo.quantity)} ${wo.uom || ""}` : null} />

@@ -38,6 +38,8 @@ import {
   selectTriggerClass,
   selectTriggerSmClass,
   textareaClass,
+  DocumentNoField,
+  useNextDocumentNo,
 } from "@/components/form-ui";
 import { isQtEditable, normalizeQtStatus, qtStatusTone } from "../qt-status";
 
@@ -97,6 +99,8 @@ export default function QuotationEditPage() {
   const { id } = useParams<{ id: string }>();
   const router = useRouter();
   const isNew = id === "new";
+  // New quotations: prefix | editable sequence | suffix (see Admin → Document Numbering).
+  const docNo = useNextDocumentNo("QUOTATION", null, isNew);
 
   const [data, setData] = useState<FormData | null>(null);
   const [loading, setLoading] = useState(true);
@@ -286,9 +290,13 @@ export default function QuotationEditPage() {
     if (incomplete >= 0)
       return setError(`Line ${incomplete + 1}: UOM is required when a Finished Good is selected.`);
 
+    const resolved = isNew ? docNo.resolve() : {};
+    if (resolved.error) return setError(resolved.error);
+
     setSaving(true);
     try {
       const payload = {
+        docSequence: resolved.docSequence,
         date,
         salespersonId,
         preparedById,
@@ -440,6 +448,20 @@ export default function QuotationEditPage() {
                   disabled={readOnly}
                   onChange={(e) => setTitle(e.target.value)}
                   className={inputClass}
+                />
+              </Field>
+              <Field label="Quotation No" required={isNew}>
+                <DocumentNoField
+                  docNo={docNo}
+                  label="Quotation number"
+                  fallback={
+                    <input
+                      type="text"
+                      value={meta.quotationNo || "Auto-generated on save"}
+                      disabled
+                      className={`${readOnlyClass} font-mono`}
+                    />
+                  }
                 />
               </Field>
               <Field label="Date" required>

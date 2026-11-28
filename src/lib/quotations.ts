@@ -1,6 +1,6 @@
 import { prisma } from "@/lib/prisma";
 import { Prisma } from "@/generated/prisma";
-import { nextDocumentNo } from "@/lib/document-numbering";
+import { nextDocumentNo, requestedSequence } from "@/lib/document-numbering";
 
 const Prisma_Decimal = Prisma.Decimal;
 
@@ -56,6 +56,8 @@ export function computeTotals(opts: {
 }
 
 export type QuotationInput = {
+  /** A sequence the user typed over the suggested number (create only). */
+  docSequence?: number;
   date: string | Date;
   salespersonId: string;
   preparedById?: string | null;
@@ -116,6 +118,7 @@ export async function createQuotation(input: QuotationInput) {
 
     const quotationNo = await nextDocumentNo(tx as any, "QUOTATION", {
       isTaken: quotationNoTaken(tx as any),
+      sequence: requestedSequence(input),
     });
 
     return tx.quotation.create({

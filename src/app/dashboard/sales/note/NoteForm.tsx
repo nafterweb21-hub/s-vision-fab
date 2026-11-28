@@ -38,6 +38,7 @@ import {
 import {
   Badge,
   Card,
+  DocumentNoField,
   EmptyState,
   Field,
   MetaChip,
@@ -51,6 +52,7 @@ import {
   selectTriggerSmClass,
   textareaClass,
   textareaSmClass,
+  useNextDocumentNo,
 } from "@/components/form-ui";
 import { computeGstBreakup, gstLineTax, invoiceGrandTotal, invoiceGstContext, noteLineGstRate, roundTo2 } from "@/lib/gst";
 import { invoiceReviseBlockReason, invoiceVoidBlockReason } from "../invoice/inv-status";
@@ -171,6 +173,9 @@ export default function NoteForm({ kind }: { kind: NoteKind }) {
   useEffect(() => {
     fetchData();
   }, [id]);
+
+  // New notes: prefix | editable sequence | suffix (see Admin → Document Numbering).
+  const docNo = useNextDocumentNo(isCredit ? "CREDIT_NOTE" : "DEBIT_NOTE", formData.companyId, !isEdit);
 
   const fetchData = async () => {
     try {
@@ -527,6 +532,15 @@ Branch: ${bank.branchCode || ""}`;
     }
     payload.taxTypeId = payload.taxTypeId || null;
 
+    if (!isEdit) {
+      const resolved = docNo.resolve();
+      if (resolved.error) {
+        setErrorMsg(resolved.error);
+        return;
+      }
+      payload.docSequence = resolved.docSequence;
+    }
+
     setLoading(true);
     setErrorMsg("");
     try {
@@ -769,8 +783,12 @@ Branch: ${bank.branchCode || ""}`;
           {/* Note details */}
           <Card icon={NoteIcon} tone="indigo" title={`${cfg.title} details`} description="Number, date, company and references">
             <div className="grid gap-x-4 gap-y-3 sm:grid-cols-2 lg:grid-cols-3">
-              <Field label={`${cfg.title} No`}>
-                <input type="text" value={formData.invoiceNo || ""} disabled className={`${readOnlyClass} font-mono`} />
+              <Field label={`${cfg.title} No`} required={!isEdit}>
+                <DocumentNoField
+                  docNo={docNo}
+                  label={`${cfg.title} number`}
+                  fallback={<input type="text" value={formData.invoiceNo || ""} disabled className={`${readOnlyClass} font-mono`} />}
+                />
               </Field>
               <Field label="Date" required>
                 <input

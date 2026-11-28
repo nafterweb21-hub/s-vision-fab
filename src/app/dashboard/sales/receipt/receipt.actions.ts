@@ -90,7 +90,7 @@ export async function getReceiptFormData() {
   }
 }
 
-export async function createReceiptAction(data: ReceiptInput & { creatorId: string }) {
+export async function createReceiptAction(data: ReceiptInput & { creatorId: string; docSequence?: number }) {
   try {
     const receipt = await createReceipt(data);
     revalidatePath("/dashboard/sales/receipt");

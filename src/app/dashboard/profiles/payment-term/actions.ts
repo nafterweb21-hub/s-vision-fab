@@ -5,15 +5,16 @@ import {
   getPaymentTerms,
   createPaymentTerm,
   updatePaymentTerm,
-  deletePaymentTerm,
+  setDefaultPaymentTerm,
+  voidPaymentTerm,
 } from "@/lib/payment-terms";
 
 export async function getPaymentTermItems() {
   try {
     const data = await getPaymentTerms();
     return { success: true, data };
-  } catch (error: any) {
-    return { success: false, error: error.message || "Failed to get payment terms" };
+  } catch (error) {
+    return { success: false, error: (error as Error).message || "Failed to get payment terms" };
   }
 }
 
@@ -32,8 +33,8 @@ export async function createPaymentTermItem(formData: FormData) {
     const data = await createPaymentTerm({ name, days, remark });
     revalidatePath("/dashboard/profiles/payment-term");
     return { success: true, data };
-  } catch (error: any) {
-    return { success: false, error: error.message || "Failed to create payment term" };
+  } catch (error) {
+    return { success: false, error: (error as Error).message || "Failed to create payment term" };
   }
 }
 
@@ -43,7 +44,7 @@ export async function updatePaymentTermItem(id: string, formData: FormData) {
     const remark = formData.get("remark")?.toString().trim();
     
     // name is not updatable according to requirements
-    const updates: any = { remark };
+    const updates: { remark?: string; days?: number } = { remark };
     
     if (daysStr) {
       const days = parseInt(daysStr, 10);
@@ -55,32 +56,42 @@ export async function updatePaymentTermItem(id: string, formData: FormData) {
     const data = await updatePaymentTerm(id, updates);
     revalidatePath("/dashboard/profiles/payment-term");
     return { success: true, data };
-  } catch (error: any) {
-    return { success: false, error: error.message || "Failed to update payment term" };
+  } catch (error) {
+    return { success: false, error: (error as Error).message || "Failed to update payment term" };
   }
 }
 
 export async function togglePaymentTermStatus(id: string) {
   try {
-    const items = await getPaymentTerms();
-    const item = items.find((i: any) => i.id === id);
+    const item = (await getPaymentTerms()).find((i) => i.id === id);
     if (!item) throw new Error("Not found");
+    if (item.status === "Void") throw new Error("A voided payment term cannot be re-activated");
 
     const newStatus = item.status === "Active" ? "Inactive" : "Active";
-    await updatePaymentTerm(id, { status: newStatus });
+    const data = await updatePaymentTerm(id, { status: newStatus });
     revalidatePath("/dashboard/profiles/payment-term");
-    return { success: true };
-  } catch (error: any) {
-    return { success: false, error: error.message || "Failed to toggle status" };
+    return { success: true, data };
+  } catch (error) {
+    return { success: false, error: (error as Error).message || "Failed to toggle status" };
   }
 }
 
-export async function deletePaymentTermItem(id: string) {
+export async function setDefaultPaymentTermItem(id: string, isDefault: boolean) {
   try {
-    await deletePaymentTerm(id);
+    const data = await setDefaultPaymentTerm(id, isDefault);
     revalidatePath("/dashboard/profiles/payment-term");
-    return { success: true };
-  } catch (error: any) {
-    return { success: false, error: error.message || "Failed to delete payment term" };
+    return { success: true, data };
+  } catch (error) {
+    return { success: false, error: (error as Error).message || "Failed to update default payment term" };
+  }
+}
+
+export async function voidPaymentTermItem(id: string) {
+  try {
+    const data = await voidPaymentTerm(id);
+    revalidatePath("/dashboard/profiles/payment-term");
+    return { success: true, data };
+  } catch (error) {
+    return { success: false, error: (error as Error).message || "Failed to void payment term" };
   }
 }

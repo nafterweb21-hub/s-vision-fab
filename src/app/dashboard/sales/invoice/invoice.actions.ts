@@ -2,7 +2,7 @@
 
 import { prisma } from "@/lib/prisma";
 import { revalidatePath } from "next/cache";
-import { nextDocumentNo } from "@/lib/document-numbering";
+import { nextDocumentNo, requestedSequence } from "@/lib/document-numbering";
 import { withRevision } from "@/lib/document-numbering.config";
 import { computeGstBreakup, invoiceGstContext, invoiceGrandTotal } from "@/lib/gst";
 import { balanceDueAfterRecalc, invoicePaymentStatus } from "@/lib/invoice-payment";
@@ -336,7 +336,7 @@ export async function getSalesOrdersForInvoice(customerId: string) {
     const orders = await prisma.salesOrder.findMany({
       where: { customerId, status: { notIn: ["Void", "Old Version"] } },
       orderBy: { date: "desc" },
-      select: { id: true, orderNo: true, status: true },
+      select: { id: true, orderNo: true, status: true, paymentTermId: true },
     });
     return { success: true, data: orders };
   } catch (error: any) {
@@ -345,56 +345,95 @@ export async function getSalesOrdersForInvoice(customerId: string) {
 }
 
 /**
- * Completed Work Orders raised against a Sales Order (linked through its item
- * batches), with the SO line's part / price / UOM / tax so an invoice line can
- * be pre-filled when one is picked.
+ * Completed Work Orders of a customer that are not yet billed, for the invoice
+ * line type-ahead. Each row carries its Sales Order line's price / UOM / tax and
+ * the customer PO so picking a WO (by WO No, PO No or description) fills the line.
+ *
+ * A WO counts as billed when it is on any live customer invoice (not Void / Old
+ * Version). `excludeInvoiceId` is the invoice being edited, whose own lines must
+ * stay pickable.
  */
-export async function getCompletedWorkOrdersForSO(salesOrderId: string) {
+export async function getCompletedWorkOrdersForCustomer(customerId: string, excludeInvoiceId?: string) {
   try {
-    const so = await prisma.salesOrder.findUnique({
-      where: { id: salesOrderId },
+    if (!customerId) return { success: true, data: [] };
+
+    const workOrders = await prisma.workOrder.findMany({
+      where: { customerId, status: ProductionStatus.Completed },
+      orderBy: { workOrderNo: "desc" },
       select: {
-        taxTypeId: true,
-        taxRate: true,
-        items: {
+        workOrderNo: true,
+        jobDescription: true,
+        partName: true,
+        quantity: true,
+        finalApprovedQty: true,
+        customerPoRef: true,
+      },
+    });
+    if (workOrders.length === 0) return { success: true, data: [] };
+    const woNos = workOrders.map((w) => w.workOrderNo);
+
+    const billed = await prisma.invoiceItem.findMany({
+      where: {
+        workOrderNo: { in: woNos },
+        invoice: {
+          invoiceType: "Customer Invoice",
+          status: { notIn: ["Void", "Old Version"] },
+          ...(excludeInvoiceId ? { id: { not: excludeInvoiceId } } : {}),
+        },
+      },
+      select: { workOrderNo: true },
+    });
+    const billedSet = new Set(billed.map((b) => b.workOrderNo));
+
+    const batches = await prisma.salesOrderItemBatch.findMany({
+      where: {
+        workOrderNo: { in: woNos },
+        salesOrderItem: { salesOrder: { customerId, status: { notIn: ["Void", "Old Version"] } } },
+      },
+      select: {
+        workOrderNo: true,
+        salesOrderItem: {
           select: {
             unitPrice: true,
             uomId: true,
+            partId: true,
             part: { select: { partNo: true, description: true } },
-            batches: { select: { workOrderNo: true } },
+            salesOrder: {
+              select: { id: true, orderNo: true, customerPoRef: true, taxTypeId: true, taxRate: true, revision: true },
+            },
           },
         },
       },
     });
-    if (!so) return { success: true, data: [] };
-
-    const soLineByWo = new Map<string, (typeof so.items)[number]>();
-    for (const item of so.items) {
-      for (const b of item.batches) {
-        const wo = b.workOrderNo?.trim();
-        if (wo && !soLineByWo.has(wo)) soLineByWo.set(wo, item);
-      }
+    // A WO normally sits on one SO line; if a revision left several, take the latest revision.
+    const lineByWo = new Map<string, (typeof batches)[number]["salesOrderItem"]>();
+    for (const b of batches) {
+      const wo = b.workOrderNo?.trim();
+      if (!wo) continue;
+      const prev = lineByWo.get(wo);
+      if (!prev || b.salesOrderItem.salesOrder.revision > prev.salesOrder.revision) lineByWo.set(wo, b.salesOrderItem);
     }
-    if (soLineByWo.size === 0) return { success: true, data: [] };
 
-    const workOrders = await prisma.workOrder.findMany({
-      where: { workOrderNo: { in: [...soLineByWo.keys()] }, status: ProductionStatus.Completed },
-      orderBy: { workOrderNo: "asc" },
-      select: { workOrderNo: true, jobDescription: true, partName: true, quantity: true, finalApprovedQty: true },
-    });
-
-    const data = workOrders.map((wo) => {
-      const line = soLineByWo.get(wo.workOrderNo)!;
-      return {
-        workOrderNo: wo.workOrderNo,
-        description: wo.jobDescription || line.part?.description || line.part?.partNo || wo.partName || "",
-        quantity: Number(wo.finalApprovedQty ?? wo.quantity ?? 0),
-        unitPrice: Number(line.unitPrice || 0),
-        uomId: line.uomId || "",
-        taxTypeId: so.taxTypeId || "",
-        taxRate: Number(so.taxRate || 0),
-      };
-    });
+    const data = workOrders
+      .filter((wo) => !billedSet.has(wo.workOrderNo))
+      .map((wo) => {
+        const line = lineByWo.get(wo.workOrderNo);
+        const so = line?.salesOrder;
+        return {
+          workOrderNo: wo.workOrderNo,
+          partId: line?.partId || "",
+          partNo: line?.part?.partNo || "",
+          description: wo.jobDescription || line?.part?.description || line?.part?.partNo || wo.partName || "",
+          quantity: Number(wo.finalApprovedQty ?? wo.quantity ?? 0),
+          unitPrice: Number(line?.unitPrice || 0),
+          uomId: line?.uomId || "",
+          poNo: wo.customerPoRef || so?.customerPoRef || "",
+          salesOrderId: so?.id || "",
+          salesOrderNo: so?.orderNo || "",
+          taxTypeId: so?.taxTypeId || "",
+          taxRate: Number(so?.taxRate || 0),
+        };
+      });
     return { success: true, data };
   } catch (error: any) {
     return { success: false, error: error.message };
@@ -432,6 +471,7 @@ export async function createInvoice(data: any) {
       const invoiceNo = await nextDocumentNo(tx, "INVOICE", {
         companyId: data.companyId,
         isTaken: async (no) => (await tx.invoice.count({ where: { invoiceNo: no } })) > 0,
+        sequence: requestedSequence(data),
       });
 
       return tx.invoice.create({

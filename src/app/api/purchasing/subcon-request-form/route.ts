@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { nextDocumentNo } from "@/lib/document-numbering";
+import { nextDocumentNo, requestedSequence } from "@/lib/document-numbering";
 import { assertSrfQuantity, SrfQuantityError } from "@/lib/srf-quantity";
 
 export async function GET(req: Request) {
@@ -67,6 +67,7 @@ export async function POST(req: Request) {
 
       const srfNo = await nextDocumentNo(tx, "SUBCON_REQUEST_FORM", {
         isTaken: async (no) => (await tx.subconRequestForm.count({ where: { srfNo: no } })) > 0,
+        sequence: requestedSequence(body),
       });
 
       const form = await tx.subconRequestForm.create({

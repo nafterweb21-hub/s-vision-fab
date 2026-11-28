@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { nextDocumentNo } from "@/lib/document-numbering";
+import { nextDocumentNo, requestedSequence } from "@/lib/document-numbering";
 import { CocRuleError, prepareCocWrite } from "@/lib/coc";
 
 const STATUSES = new Set(["Draft", "Require Approval", "Approved"]);
@@ -58,8 +58,13 @@ export async function POST(req: NextRequest) {
     // row lock only holds for as long as the transaction does.
     const newCoc = await prisma.$transaction(async (tx) => {
       const data = await prepareCocWrite(tx, body);
+      // A typed number that is taken (or invalid) is the user's to fix, so it
+      // surfaces as a rule error rather than the generic save failure.
       const cocNo = await nextDocumentNo(tx, "CERTIFICATE_OF_CONFORMITY", {
         isTaken: async (no) => (await tx.certificateOfConformity.count({ where: { cocNo: no } })) > 0,
+        sequence: requestedSequence(body),
+      }).catch((e: unknown) => {
+        throw new CocRuleError(e instanceof Error ? e.message : "Could not assign a COC number.");
       });
       return tx.certificateOfConformity.create({ data: { ...data, cocNo, status: "Draft" } });
     });

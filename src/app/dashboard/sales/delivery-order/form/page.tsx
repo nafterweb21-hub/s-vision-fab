@@ -46,6 +46,8 @@ import {
   selectTriggerSmClass,
   textareaClass,
   textareaSmClass,
+  DocumentNoField,
+  useNextDocumentNo,
 } from "@/components/form-ui";
 import { doStatusTone, isDoDraft, normalizeDoStatus } from "../do-status";
 
@@ -71,6 +73,8 @@ export default function DeliveryOrderFormPage() {
   const searchParams = useSearchParams();
   const id = searchParams.get("id");
   const isEdit = !!id;
+  // New DOs: prefix | editable sequence | suffix (see Admin → Document Numbering).
+  const docNo = useNextDocumentNo("DELIVERY_ORDER", null, !isEdit);
 
   const [loading, setLoading] = useState(false);
   const [initialLoading, setInitialLoading] = useState(isEdit);
@@ -173,10 +177,13 @@ export default function DeliveryOrderFormPage() {
     const url = isEdit ? `/api/sales/delivery-order/${id}` : "/api/sales/delivery-order";
     const method = isEdit ? "PUT" : "POST";
 
+    const resolved = isEdit ? {} : docNo.resolve();
+    if (resolved.error) throw new Error(resolved.error);
+
     const res = await fetch(url, {
       method,
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ ...formData, items: filledItems() }),
+      body: JSON.stringify({ ...formData, items: filledItems(), docSequence: resolved.docSequence }),
     });
 
     const resData = await res.json();
@@ -488,14 +495,19 @@ export default function DeliveryOrderFormPage() {
           {/* Delivery details */}
           <Card icon={FileText} tone="indigo" title="Delivery details" description="Document number, date and transport">
             <div className="grid gap-x-4 gap-y-3 sm:grid-cols-2 lg:grid-cols-4">
-              {/* Assigned on save from the configured format — see Admin → Document Numbering. */}
-              <Field label="Delivery Order No" help={isEdit ? undefined : "Assigned on save."}>
-                <input
-                  type="text"
-                  value={isEdit ? formData.doNo : "Auto-generated on save"}
-                  readOnly
-                  disabled
-                  className={`${readOnlyClass} ${isEdit ? "font-mono" : "italic"}`}
+              <Field label="Delivery Order No" required={!isEdit}>
+                <DocumentNoField
+                  docNo={docNo}
+                  label="Delivery order number"
+                  fallback={
+                    <input
+                      type="text"
+                      value={isEdit ? formData.doNo : "Auto-generated on save"}
+                      readOnly
+                      disabled
+                      className={`${readOnlyClass} ${isEdit ? "font-mono" : "italic"}`}
+                    />
+                  }
                 />
               </Field>
               <Field label="Date" required>

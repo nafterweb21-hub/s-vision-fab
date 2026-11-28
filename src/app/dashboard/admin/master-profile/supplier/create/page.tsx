@@ -1,12 +1,12 @@
 "use client";
 
-import React, { useEffect, useState, useTransition } from "react";
+import React, { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { ArrowLeft, Factory, Hash, Loader2, MapPin, Save, Users } from "lucide-react";
-import { Badge, Card, Field, InitialsAvatar, MetaChip, buttonClass, inputClass, textareaClass } from "@/components/form-ui";
+import { ArrowLeft, Factory, Loader2, MapPin, Save, Users } from "lucide-react";
+import { Badge, Card, DocumentNoField, Field, InitialsAvatar, buttonClass, inputClass, textareaClass, useNextDocumentNo } from "@/components/form-ui";
 import { ContactFields, FormError, type ContactPersonData } from "@/components/master-profile/ProfileParts";
-import { createSupplierProfileWithDetails, getSupplierCodePreview } from "../actions";
+import { createSupplierProfileWithDetails } from "../actions";
 
 const BASE = "/dashboard/admin/master-profile/supplier";
 
@@ -17,7 +17,8 @@ export default function CreateSupplierPage() {
   const [supplierName, setSupplierName] = useState("");
   const [remarks, setRemarks] = useState("");
   const [formError, setFormError] = useState<string | null>(null);
-  const [previewCode, setPreviewCode] = useState("Loading...");
+  // Supplier code: prefix | editable sequence | suffix (see Admin → Document Numbering).
+  const docNo = useNextDocumentNo("SUPPLIER", null, true);
   const [contact, setContact] = useState<ContactPersonData>({
     contactPersonName: "",
     telNo: "",
@@ -28,10 +29,6 @@ export default function CreateSupplierPage() {
   });
   const [addressText, setAddressText] = useState("");
 
-  useEffect(() => {
-    getSupplierCodePreview().then((code) => setPreviewCode(code || "Auto-generated"));
-  }, []);
-
   const contactOrphaned =
     !contact.contactPersonName.trim() &&
     [contact.telNo, contact.mobileNo, contact.faxNo, contact.email, contact.designation].some((v) => v.trim());
@@ -41,6 +38,8 @@ export default function CreateSupplierPage() {
     setFormError(null);
     const name = supplierName.trim();
     if (!name) return setFormError("Supplier Name is required.");
+    const resolved = docNo.resolve();
+    if (resolved.error) return setFormError(resolved.error);
 
     const contactData = contact.contactPersonName.trim()
       ? {
@@ -56,7 +55,7 @@ export default function CreateSupplierPage() {
 
     startTransition(async () => {
       const res = await createSupplierProfileWithDetails(
-        { supplierName: name, remarks: remarks.trim() || undefined },
+        { supplierName: name, remarks: remarks.trim() || undefined, docSequence: resolved.docSequence },
         contactData,
         addressData
       );
@@ -87,9 +86,6 @@ export default function CreateSupplierPage() {
                 <h1 className="truncate text-lg font-semibold leading-tight text-slate-900">{supplierName.trim() || "New Supplier"}</h1>
                 <Badge tone="amber" dot size="md">New</Badge>
               </div>
-              <div className="flex flex-wrap items-center gap-1.5">
-                <MetaChip icon={Hash} label="Code" title="Assigned automatically on save">{previewCode}</MetaChip>
-              </div>
             </div>
           </div>
           <div className="flex flex-wrap items-center gap-2 lg:justify-end">
@@ -107,6 +103,9 @@ export default function CreateSupplierPage() {
       <div className="grid min-w-0 grid-cols-1 gap-4 xl:grid-cols-3">
         <Card icon={Factory} tone="indigo" title="Supplier details" description="Basic information" className="xl:self-start">
           <div className="space-y-3">
+            <Field label="Supplier Code" required>
+              <DocumentNoField docNo={docNo} label="Supplier code" fallback={<input type="text" value="Loading..." disabled className={`${inputClass} italic`} />} />
+            </Field>
             <Field label="Supplier Name" required help="Must be unique. Cannot be changed after saving.">
               <input
                 type="text"

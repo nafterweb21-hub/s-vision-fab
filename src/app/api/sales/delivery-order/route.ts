@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { nextDocumentNo } from "@/lib/document-numbering";
+import { nextDocumentNo, requestedSequence } from "@/lib/document-numbering";
 import { toUserMessage } from "@/lib/api-error";
 import { assertWithinWorkOrderQty, DeliveryOrderRuleError } from "@/lib/delivery-order-qty";
 
@@ -72,14 +72,15 @@ export async function POST(req: NextRequest) {
     }
 
     // The number is taken and the DO written in one transaction: the counter's
-    // row lock only holds for as long as the transaction does. It is generated
-    // here, not sent by the client — see Admin → Document Numbering.
+    // row lock only holds for as long as the transaction does. The client only
+    // ever sends a sequence the user typed (docSequence) — see Admin → Document Numbering.
     const newDO = await prisma.$transaction(async (tx) => {
       // Spec: total delivered across non-void DOs ≤ WO Qty.
       await assertWithinWorkOrderQty(tx, items ?? []);
 
       const doNo = await nextDocumentNo(tx, "DELIVERY_ORDER", {
         isTaken: async (no) => (await tx.deliveryOrder.count({ where: { doNo: no } })) > 0,
+        sequence: requestedSequence(body),
       });
 
       return tx.deliveryOrder.create({

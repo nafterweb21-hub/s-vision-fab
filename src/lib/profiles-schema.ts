@@ -1,18 +1,9 @@
 /**
  * Metadata for the generic profile CRUD stack.
  *
- * Server side, `src/lib/profiles.ts` reads this for validation and query
- * building; client side, `/dashboard/profiles/[type]` renders its form from
- * `fields`. Previously the form fields were a hardcoded ternary in the page
- * (`type === "currency" ? CURRENCY_FIELDS : []`), so every other registered
- * type rendered an empty form. They live here now so registering a profile is
- * a single edit.
- *
- * Note that a static route always beats the `[type]` segment: `uom`, `machine`,
- * `bank`, `elcometer`, `payment-term` and `finished-good` each still have their
- * own hand-written page under `src/app/dashboard/profiles/<key>/`, which is what
- * users actually reach. Their entries here back the API and stand ready if
- * those bespoke pages are ever retired.
+ * `src/lib/profiles.ts` reads this for validation and query building behind
+ * `/api/profiles/[type]`. Each registered type has its own hand-written page
+ * under `src/app/dashboard/profiles/<key>/`; there is no generic UI page.
  */
 
 export interface ProfileFieldConfig {
@@ -31,7 +22,7 @@ export interface ProfileMeta {
   mandatoryFields: string[];
   uniqueFields: string[];
   searchFields: string[];
-  /** Form fields rendered by the generic `[type]` page, in display order. */
+  /** Field labels and choices, used for validation messages and option checks. */
   fields: ProfileFieldConfig[];
   includes?: unknown;
   /** Records are voided (status "Void"), never hard-deleted. DELETE is refused. */
@@ -46,6 +37,7 @@ export const PROFILE_REGISTRY: Record<string, ProfileMeta> = {
     mandatoryFields: ["code", "name", "exchangeRate"],
     uniqueFields: ["code", "name"],
     searchFields: ["code", "name"],
+    voidOnly: true,
     fields: [
       { name: "code", label: "Currency Code", type: "text", required: true, placeholder: "e.g. USD" },
       { name: "name", label: "Currency Name", type: "text", required: true, placeholder: "e.g. US Dollar" },

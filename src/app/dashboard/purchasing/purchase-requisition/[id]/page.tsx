@@ -37,6 +37,8 @@ import {
   selectTriggerClass,
   selectTriggerSmClass,
   textareaClass,
+  DocumentNoField,
+  useNextDocumentNo,
 } from "@/components/form-ui";
 import {
   linkedPoNos,
@@ -114,6 +116,8 @@ export default function PurchaseRequisitionEditPage() {
   const [meta, setMeta] = useState<{ prNo?: string; revision?: number; status?: string; poStatus?: string }>({});
 
   const [companyId, setCompanyId] = useState("");
+  // New PRs: prefix | editable sequence | suffix (see Admin → Document Numbering).
+  const docNo = useNextDocumentNo("PURCHASE_REQUISITION", companyId, isNew);
   const [date, setDate] = useState<string>(new Date().toISOString().slice(0, 10));
   const [workOrderNo, setWorkOrderNo] = useState("");
   const [requestedById, setRequestedById] = useState("");
@@ -283,9 +287,13 @@ export default function PurchaseRequisitionEditPage() {
       }
     }
 
+    const numbering = isNew ? docNo.resolve() : {};
+    if (numbering.error) return setError(numbering.error);
+
     setSaving(true);
     try {
       const payload = {
+        docSequence: numbering.docSequence,
         companyId,
         date,
         workOrderNo: workOrderNo || null,
@@ -454,6 +462,17 @@ export default function PurchaseRequisitionEditPage() {
           {/* Header fields */}
           <Card icon={FileText} tone="indigo" title="Requisition details" description="Company, requester and work order">
             <div className="grid gap-x-4 gap-y-3 sm:grid-cols-2 lg:grid-cols-3">
+              <Field label="PR No" required={isNew}>
+                <DocumentNoField
+                  docNo={docNo}
+                  label="Purchase requisition number"
+                  fallback={
+                    <div className={`${readOnlyClass} flex items-center font-mono`}>
+                      {meta.prNo ? `${meta.prNo}-R${meta.revision ?? 0}` : isNew ? "Select a company" : "—"}
+                    </div>
+                  }
+                />
+              </Field>
               <Field label="Company" required>
                 <SearchableSelect
                   value={companyId}

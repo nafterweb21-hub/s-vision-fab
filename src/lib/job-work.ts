@@ -1,5 +1,5 @@
 import { prisma } from "@/lib/prisma";
-import { nextDocumentNo } from "@/lib/document-numbering";
+import { nextDocumentNo, requestedSequence } from "@/lib/document-numbering";
 
 /**
  * Job Work — customer-owned material that comes in for a service (painting,
@@ -241,6 +241,7 @@ export async function createInward(data: InwardInput, submit = false): Promise<I
         ...header,
         jwiNo: await nextDocumentNo(tx, "JOB_WORK_INWARD", {
           isTaken: async (no) => (await tx.jobWorkInward.count({ where: { jwiNo: no } })) > 0,
+          sequence: requestedSequence(data),
         }),
         status: submit ? "Submitted" : "Draft",
       },
@@ -532,6 +533,7 @@ export async function createReturn(data: ReturnInput, submit = false): Promise<R
         ...header,
         jwrNo: await nextDocumentNo(tx, "JOB_WORK_RETURN", {
           isTaken: async (no) => (await tx.jobWorkReturn.count({ where: { jwrNo: no } })) > 0,
+          sequence: requestedSequence(data),
         }),
         status: submit ? "Submitted" : "Draft",
       },

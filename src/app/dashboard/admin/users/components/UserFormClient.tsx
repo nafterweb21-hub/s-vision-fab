@@ -20,6 +20,7 @@ type FormState = {
   role: Role;
   isActive: boolean;
   employeeId: string;
+  terminalSeeAll: boolean;
 };
 
 export default function UserFormClient({
@@ -41,6 +42,7 @@ export default function UserFormClient({
       role: "VIEWER",
       isActive: true,
       employeeId: "",
+      terminalSeeAll: false,
     }
   );
   const [submitting, setSubmitting] = useState(false);
@@ -109,6 +111,7 @@ export default function UserFormClient({
       role: form.role,
       isActive: form.isActive,
       employeeId: form.employeeId || null,
+      terminalSeeAll: form.role === "ADMIN" && form.terminalSeeAll,
     };
     if (!isEdit || form.password) payload.password = form.password;
 
@@ -270,6 +273,22 @@ export default function UserFormClient({
               ))}
             </SearchableSelect>
           </div>
+          {form.role === "ADMIN" && (
+            <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-blue-200 bg-blue-50/50 px-4 py-3">
+              <input
+                type="checkbox"
+                checked={form.terminalSeeAll}
+                onChange={(e) => setForm({ ...form, terminalSeeAll: e.target.checked })}
+                className="mt-0.5 h-4 w-4 accent-blue-600"
+              />
+              <span>
+                <span className="block text-sm font-semibold text-blue-700">Can see all work orders in terminal</span>
+                <span className="block text-xs text-blue-500">
+                  Shows every open step and everyone&apos;s history, whatever this user&apos;s designation. To start a step, pick the operator who will run it.
+                </span>
+              </span>
+            </label>
+          )}
         </div>
 
         {formError && (

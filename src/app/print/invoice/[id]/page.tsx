@@ -136,6 +136,10 @@ export default async function PrintInvoicePage(
   const companyEmail = company?.email || "";
   const msmeNo = company?.msmeNo || "";
   const companyName = company?.companyName || "Vision Fab Private Limited";
+  // Header shows the short form on one line ("Private Limited" -> "Pvt. Ltd."); the signature keeps the full name.
+  const companyNameShort = companyName
+    .replace(/Private\s+Limited/i, "Pvt. Ltd.")
+    .replace(/\(india\)/i, "(India)");
 
   const customerName = inv.customer.customerName;
   const billToAddress = inv.billTo?.address || inv.customer.addresses?.[0]?.address || "";
@@ -221,13 +225,19 @@ export default async function PrintInvoicePage(
     // Taxable amount = quantity * unitPrice (or stored it.amount)
     const lineTaxable = Number(it.amount || 0) > 0 ? Number(it.amount) : roundTo2(lineQty * lineUnitPrice);
     
-    // Resolve item tax rate
-    let rate = Number(it.gstRate || it.taxType?.taxRate || 0);
-    if (rate === 0 && defaultTaxRate > 0) {
-      rate = defaultTaxRate;
-    }
-    if (rate === 0 && Number(inv.amountBeforeTax) > 0 && Number(inv.taxAmount) > 0) {
-      rate = Math.round((Number(inv.taxAmount) / Number(inv.amountBeforeTax)) * 10000) / 100;
+    // Resolve item tax rate. SEZ customers always take the company's SEZ rate
+    // (usually 0%), never the item's tax type: a 0% line must not fall back to 18%.
+    let rate: number;
+    if (isSez) {
+      rate = Number(company?.sezTaxRate) || 0;
+    } else {
+      rate = Number(it.gstRate || it.taxType?.taxRate || 0);
+      if (rate === 0 && defaultTaxRate > 0) {
+        rate = defaultTaxRate;
+      }
+      if (rate === 0 && Number(inv.amountBeforeTax) > 0 && Number(inv.taxAmount) > 0) {
+        rate = Math.round((Number(inv.taxAmount) / Number(inv.amountBeforeTax)) * 10000) / 100;
+      }
     }
 
     const lineTax = roundTo2((lineTaxable * rate) / 100);
@@ -306,7 +316,7 @@ export default async function PrintInvoicePage(
     hsnRows.push({
       hsn: "—",
       taxable: totalTaxable,
-      rate: defaultTaxRate,
+      rate: isSez ? (Number(company?.sezTaxRate) || 0) : defaultTaxRate,
       cgst: totalCgst,
       sgst: totalSgst,
       igst: totalIgst,
@@ -415,9 +425,8 @@ export default async function PrintInvoicePage(
         .header { display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 3mm; }
         .header-left { width: 42%; }
         .header-left img { max-width: 100%; height: auto; max-height: 62px; }
-        .tagline { font-size: 10px; font-weight: bold; letter-spacing: 0.5px; margin-top: 2px; }
         .header-right { width: 54%; text-align: left; }
-        .company-name { color: #000; font-size: 22px; font-weight: bold; margin-bottom: 3px; }
+        .company-name { color: #000; font-size: 18px; font-weight: bold; margin-bottom: 3px; white-space: nowrap; }
         .company-details { font-size: 10.5px; line-height: 1.35; }
 
         /* clone: when the box splits across printed pages, each page's piece gets its own
@@ -488,10 +497,9 @@ export default async function PrintInvoicePage(
               alt="Logo" 
               style={{ mixBlendMode: "multiply" }}
             />
-            <div className="tagline">Your Engineering &amp; Innovative Solution</div>
           </div>
           <div className="header-right">
-            <div className="company-name">{companyName}</div>
+            <div className="company-name">{companyNameShort}</div>
             <div className="company-details">
               <div>{companyAddress}</div>
               <div>GST No.: {gstRegistrationNo}</div>

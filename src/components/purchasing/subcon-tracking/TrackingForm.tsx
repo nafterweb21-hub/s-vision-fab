@@ -22,6 +22,7 @@ import {
 } from "lucide-react";
 import {
   Card,
+  DocumentNoField,
   EmptyState,
   Field,
   MetaChip,
@@ -31,6 +32,7 @@ import {
   readOnlyClass,
   selectTriggerClass,
   textareaClass,
+  useNextDocumentNo,
 } from "@/components/form-ui";
 import { fmtDate } from "@/components/purchasing/DocListParts";
 import { TRACKING_KINDS, TRACKING_STATUS_TONE, type TrackingKind } from "./kinds";
@@ -67,6 +69,8 @@ export default function TrackingForm({ kind }: { kind: TrackingKind }) {
   });
   const [status, setStatus] = useState("Draft");
   const [docNo, setDocNo] = useState("");
+  // New records: prefix | editable sequence | suffix; numbered per company (see Admin → Document Numbering).
+  const nextNo = useNextDocumentNo(cfg.docType, values.companyId, isNew);
   /** Quantity this record held when loaded, so it isn't counted twice against the SRF totals. */
   const [savedQty, setSavedQty] = useState(0);
   const [formData, setFormData] = useState<any>({ companies: [], suppliers: [], pos: [], srfs: [] });
@@ -199,10 +203,16 @@ export default function TrackingForm({ kind }: { kind: TrackingKind }) {
       setErrorMsg(problem);
       return;
     }
+    const resolved = isNew ? nextNo.resolve() : {};
+    if (resolved.error) {
+      setErrorMsg(resolved.error);
+      return;
+    }
     setPending("save");
     setErrorMsg("");
     try {
       const payload = {
+        docSequence: resolved.docSequence,
         companyId: values.companyId,
         supplierId: values.supplierId,
         purchaseOrderId: values.purchaseOrderId,
@@ -347,6 +357,21 @@ export default function TrackingForm({ kind }: { kind: TrackingKind }) {
         <div className="min-w-0 space-y-4">
           <Card icon={FileText} tone="indigo" title="Tracking details" description="Pick the supplier, then the PO and the Submitted SRF">
             <div className="grid grid-cols-1 gap-x-4 gap-y-3 sm:grid-cols-2">
+              <Field label={`${cfg.short} No`} required={isNew} className="sm:col-span-2">
+                <DocumentNoField
+                  docNo={nextNo}
+                  label={`${cfg.short} number`}
+                  fallback={
+                    <input
+                      type="text"
+                      value={isNew ? "Pick a company to see the next number" : docNo}
+                      readOnly
+                      disabled
+                      className={`${readOnlyClass} ${isNew ? "italic" : "font-mono"}`}
+                    />
+                  }
+                />
+              </Field>
               <Field label="Company" required>
                 <SearchableSelect
                   value={values.companyId}

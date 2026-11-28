@@ -112,7 +112,6 @@ export default async function PrintDeliveryOrderPage(
         .header { display: flex; justify-content: space-between; margin-bottom: 5mm; }
         .header-left { width: 40%; }
         .header-left img { max-width: 100%; height: auto; max-height: 60px; }
-        .tagline { font-size: 11px; font-weight: 600; margin-top: 2px; }
         .header-right { width: 55%; text-align: left; }
         .company-name { color: #d00000; font-size: 20px; font-weight: bold; margin-bottom: 4px; }
         .company-details { font-size: 10px; line-height: 1.3; font-weight: 500; }
@@ -175,7 +174,6 @@ export default async function PrintDeliveryOrderPage(
         <div className="header">
           <div className="header-left">
             <img src={company?.uploadUrl ? (company.uploadUrl.startsWith("/uploads") ? `/api${company.uploadUrl}` : company.uploadUrl) : "/logo.jpg"} alt="Logo" />
-            <div className="tagline">Your Engineering & Innovative Solution</div>
           </div>
           <div className="header-right">
             <div className="company-name">{companyName}</div>

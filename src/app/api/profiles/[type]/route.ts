@@ -5,6 +5,7 @@ import {
   updateProfileItem,
   toggleProfileItemStatus,
   voidProfileItem,
+  setProfileItemDefault,
   deleteProfileItem,
   PROFILE_REGISTRY,
 } from "@/lib/profiles";
@@ -114,9 +115,14 @@ export async function PATCH(
       );
     }
 
-    // { id } toggles Active/Inactive; { id, status: "Void" } voids the record.
+    // { id } toggles Active/Inactive; { id, status: "Void" } voids the record;
+    // { id, isDefault: boolean } sets / clears the type's default (bank).
     const updatedItem =
-      body.status === "Void" ? await voidProfileItem(type, id) : await toggleProfileItemStatus(type, id);
+      typeof body.isDefault === "boolean"
+        ? await setProfileItemDefault(type, id, body.isDefault)
+        : body.status === "Void"
+          ? await voidProfileItem(type, id)
+          : await toggleProfileItemStatus(type, id);
     return NextResponse.json(updatedItem);
   } catch (error: any) {
     console.error(error);

@@ -51,10 +51,15 @@ export default async function TerminalPage() {
     }
   }
 
-  // A worker sees only their own active sessions and recent completes; only an unlinked
-  // (e.g. admin / shared kiosk) account sees everyone's.
+  // A worker sees only their own active sessions and recent completes; admins (even when linked
+  // to an employee) and unlinked shared-kiosk accounts see everyone's.
+  const isAdmin = session?.user?.role === "ADMIN";
+  // Admin → Users switch: see every open step regardless of designation, and pick the operator to start it.
+  const seeAll =
+    isAdmin &&
+    !!(await prisma.user.findUnique({ where: { id: session!.user!.id }, select: { terminalSeeAll: true } }))?.terminalSeeAll;
   const scopeEmployeeId =
-    loggedInEmployee && loggedInEmployee.code !== "UNLINKED_USER" ? loggedInEmployee.id : undefined;
+    !isAdmin && loggedInEmployee && loggedInEmployee.code !== "UNLINKED_USER" ? loggedInEmployee.id : undefined;
   initialSessions = await getTerminalActiveSessions(scopeEmployeeId);
   initialRecentCompletes = await getTerminalRecentCompletes(10, scopeEmployeeId);
   const completedTotal = await prisma.productionTimesheet.count({
@@ -70,6 +75,7 @@ export default async function TerminalPage() {
       initialRecentCompletes={initialRecentCompletes}
       initialAvailable={initialAvailable}
       completedTotal={completedTotal}
+      seeAll={seeAll}
     />
   );
 }

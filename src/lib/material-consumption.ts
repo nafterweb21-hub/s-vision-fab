@@ -1,6 +1,6 @@
 import { prisma } from "@/lib/prisma";
 import { getStockAggregates, onHand, onHandPieces } from "@/lib/stock-balance";
-import { nextDocumentNo } from "@/lib/document-numbering";
+import { nextDocumentNo, requestedSequence } from "@/lib/document-numbering";
 
 /**
  * Material Consumption — the document that issues stock to a work order.
@@ -29,6 +29,8 @@ export interface ConsumptionInput {
   issuedById: string;
   remark?: string | null;
   items: ConsumptionItemInput[];
+  /** Set on create when the user typed over the suggested MC number. */
+  docSequence?: number;
 }
 
 export interface ConsumptionItem {
@@ -303,6 +305,7 @@ export async function createConsumption(data: ConsumptionInput, submit = false):
         mcNo: await nextDocumentNo(tx, "MATERIAL_CONSUMPTION", {
           isTaken: async (no) =>
             (await tx.materialConsumption.count({ where: { mcNo: no } })) > 0,
+          sequence: requestedSequence(data),
         }),
         date: clean.date,
         workOrderNo: clean.workOrderNo,

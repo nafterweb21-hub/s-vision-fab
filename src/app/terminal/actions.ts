@@ -319,7 +319,12 @@ async function getSignedInEmployee() {
   const select = { id: true, designation: true } as const;
   let emp = user.employeeId ? await prisma.employee.findUnique({ where: { id: user.employeeId }, select }) : null;
   if (!emp && user.email) emp = await prisma.employee.findFirst({ where: { email: user.email }, select });
-  return { user, emp, isAdmin: user.role === "ADMIN" };
+  const isAdmin = user.role === "ADMIN";
+  // "See all" is a per-user switch (Admin → Users) that only counts for admins.
+  const seeAll =
+    isAdmin &&
+    (!emp || !!(await prisma.user.findUnique({ where: { id: user.id }, select: { terminalSeeAll: true } }))?.terminalSeeAll);
+  return { user, emp, isAdmin, seeAll };
 }
 
 export type CompletedSessionsQuery = {
@@ -343,7 +348,7 @@ export async function getCompletedSessions(query: CompletedSessionsQuery = {}) {
     const me = await getSignedInEmployee();
     if (!me) return empty;
     if (!me.emp && !me.isAdmin) return empty;
-    const scope: "own" | "all" = me.emp ? "own" : "all";
+    const scope: "own" | "all" = me.emp && !me.seeAll ? "own" : "all";
 
     const pageSize = Math.min(Math.max(Math.floor(query.pageSize ?? 15), 5), 50);
     const tz = Number.isFinite(query.tzOffsetMinutes) ? Number(query.tzOffsetMinutes) : 0;
@@ -358,7 +363,7 @@ export async function getCompletedSessions(query: CompletedSessionsQuery = {}) {
     const q = (query.q ?? "").trim();
     const where: any = {
       timeOut: { not: null, ...(from ? { gte: from } : {}), ...(toExclusive ? { lt: toExclusive } : {}) },
-      ...(me.emp ? { employeeId: me.emp.id } : {}),
+      ...(scope === "own" ? { employeeId: me.emp!.id } : {}),
       ...(q
         ? {
             OR: [
@@ -437,14 +442,15 @@ export async function getCompletedSessions(query: CompletedSessionsQuery = {}) {
  *
  * It is the current (serial front) step of every Proceed/WIP work order whose routing process allows
  * the operator's designation — the same sequence + designation gate `scanIn` enforces — minus steps another
- * operator has already picked and steps this operator already has running. An admin with no linked employee
- * is not designation-filtered and sees every current step.
+ * operator has already picked and steps this operator already has running. Admins with no linked employee, or
+ * with "see all" switched on, are not designation-filtered and see every current step (scanIn still checks
+ * the chosen operator's designation).
  */
 export async function getAvailableSessions() {
   try {
     const me = await getSignedInEmployee();
     if (!me) return [];
-    const { emp, isAdmin } = me;
+    const { emp, isAdmin, seeAll } = me;
     if (!emp && !isAdmin) return [];
 
     const workOrders = await prisma.workOrder.findMany({
@@ -508,7 +514,7 @@ export async function getAvailableSessions() {
 
       for (const g of computeGating(gateRows, emp?.designation)) {
         if (!g.available) continue;
-        if (emp ? !g.permitted : false) continue; // designation gate (admin without an employee skips it)
+        if (emp && !seeAll && !g.permitted) continue; // designation gate (skipped for "see all" admins)
         const found = flat.find((f) => f.rp.id === g.id);
         if (!found) continue;
         const { ip, rp } = found;

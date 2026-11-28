@@ -1,6 +1,6 @@
 import { prisma } from "@/lib/prisma";
 import { Prisma } from "@/generated/prisma";
-import { nextDocumentNo } from "@/lib/document-numbering";
+import { nextDocumentNo, requestedSequence } from "@/lib/document-numbering";
 import { recomputePrPoStatus } from "@/lib/pr-po-status";
 import {
   PR_PO_NOT_COUNTED,
@@ -42,6 +42,8 @@ export type PurchaseRequisitionInput = {
   requestedById: string;
   remark?: string | null;
   items: PRItemInput[];
+  /** A sequence the user typed over the suggested PR number (create only). */
+  docSequence?: number | null;
 };
 
 function isBackdated(dateStr: string | Date): boolean {
@@ -79,6 +81,7 @@ export async function createPurchaseRequisition(input: PurchaseRequisitionInput)
     const prNo = await nextDocumentNo(tx, "PURCHASE_REQUISITION", {
       companyId: input.companyId,
       isTaken: prNoTaken(tx),
+      sequence: requestedSequence(input),
     });
 
     return tx.purchaseRequisition.create({

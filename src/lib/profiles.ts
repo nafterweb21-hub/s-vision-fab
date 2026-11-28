@@ -230,9 +230,31 @@ export async function toggleProfileItemStatus(type: string, id: string) {
     throw new Error("Cannot deactivate the default currency. Please assign another currency as default first.");
   }
 
+  // A deactivated bank account can't stay the invoice default.
+  const clearDefault = type === "bank" && existing.isDefault === true && nextStatus === "Inactive";
   return await model.update({
     where: { id },
-    data: { status: nextStatus },
+    data: { status: nextStatus, ...(clearDefault ? { isDefault: false } : {}) },
+  });
+}
+
+/** Types whose `isDefault` is an optional "pre-select on new documents" flag (at most one true). */
+const OPTIONAL_DEFAULT_TYPES = new Set(["bank"]);
+
+/** Makes `id` the single default of its type, or clears it when `isDefault` is false. */
+export async function setProfileItemDefault(type: string, id: string, isDefault: boolean) {
+  const meta = PROFILE_REGISTRY[type];
+  if (!meta) throw new Error(`Invalid profile type: ${type}`);
+  if (!OPTIONAL_DEFAULT_TYPES.has(type)) throw new Error(`${meta.displayName} has no default setting`);
+
+  const existing = await getPrismaModel(meta.modelName).findUnique({ where: { id } });
+  if (!existing) throw new Error(`Item with id '${id}' not found`);
+  if (isDefault && existing.status !== "Active") throw new Error("Only an active record can be the default");
+
+  return await prisma.$transaction(async (tx: any) => {
+    const m = tx[meta.modelName];
+    if (isDefault) await m.updateMany({ where: { isDefault: true, NOT: { id } }, data: { isDefault: false } });
+    return await m.update({ where: { id }, data: { isDefault } });
   });
 }
 
@@ -250,7 +272,10 @@ export async function voidProfileItem(type: string, id: string) {
     throw new Error("Cannot void the default currency. Please assign another currency as default first.");
   }
 
-  return await model.update({ where: { id }, data: { status: "Void" } });
+  return await model.update({
+    where: { id },
+    data: { status: "Void", ...(type === "bank" ? { isDefault: false } : {}) },
+  });
 }
 
 export async function deleteProfileItem(type: string, id: string) {

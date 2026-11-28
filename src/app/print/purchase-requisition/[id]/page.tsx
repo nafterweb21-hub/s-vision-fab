@@ -2,7 +2,7 @@ import { prisma } from "@/lib/prisma";
 import { notFound } from "next/navigation";
 import PrintToolbar from "@/app/print/PrintToolbar";
 import CompanyLogo from "./CompanyLogo";
-import MaterialImagesPrint, { collectMaterialImages } from "@/app/print/MaterialImagesPrint";
+import { materialImageSrc } from "@/app/print/MaterialImagesPrint";
 
 export const dynamic = "force-dynamic";
 
@@ -43,14 +43,6 @@ export default async function PrintPurchaseRequisitionPage(
     const fromProfile = mp ? [mp.partNo, mp.description].filter(Boolean).join("-") : "";
     return fromProfile || it.material || it.description;
   };
-
-  const imageLines = pr.items.map((it, idx) => ({
-    itemNo: idx + 1,
-    materialId: it.materialProfileId,
-    label: materialLabel(it),
-    imageUrl: it.materialProfile?.imageUrl,
-  }));
-  const hasImages = collectMaterialImages(imageLines).length > 0;
 
   return (
     <>
@@ -137,9 +129,10 @@ export default async function PrintPurchaseRequisitionPage(
           <thead>
             <tr>
               <th style={{ width: '5%' }}>Item</th>
-              <th style={{ width: '35%' }}>Material</th>
-              <th style={{ width: '15%' }}>Shape</th>
-              <th style={{ width: '15%' }}>Size</th>
+              <th style={{ width: '27%' }}>Material</th>
+              <th style={{ width: '10%' }}>Image</th>
+              <th style={{ width: '14%' }}>Shape</th>
+              <th style={{ width: '14%' }}>Size</th>
               <th style={{ width: '12%' }}>Delivery Date</th>
               <th style={{ width: '8%' }}>Qty</th>
               <th style={{ width: '10%' }}>UOM</th>
@@ -150,6 +143,16 @@ export default async function PrintPurchaseRequisitionPage(
               <tr key={it.id} className="dyn">
                 <td style={{ textAlign: 'center', color: '#000' }}>{idx + 1}</td>
                 <td style={{ textAlign: 'center' }}>{materialLabel(it)}</td>
+                <td style={{ textAlign: 'center', verticalAlign: 'middle', padding: '2px' }}>
+                  {it.materialProfile?.imageUrl && (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img
+                      src={materialImageSrc(it.materialProfile.imageUrl)}
+                      alt={materialLabel(it)}
+                      style={{ display: 'block', margin: '0 auto', maxWidth: '100%', maxHeight: '55px', objectFit: 'contain' }}
+                    />
+                  )}
+                </td>
                 <td style={{ textAlign: 'center' }}>{it.shape}</td>
                 <td style={{ textAlign: 'center' }}>{it.size}</td>
                 <td style={{ textAlign: 'center' }}>{fmtDate(it.deliveryDate)}</td>
@@ -199,12 +202,6 @@ export default async function PrintPurchaseRequisitionPage(
           </div>
         )}
         
-        {hasImages && (
-          <div style={{ border: '1px solid #111', padding: '10px 12px', marginBottom: '15px', color: '#000' }}>
-            <MaterialImagesPrint lines={imageLines} />
-          </div>
-        )}
-
         <div style={{ marginTop: 'auto', paddingTop: '30px', display: 'flex', justifyContent: 'flex-end', fontSize: '11px', color: '#000' }}>
           <div style={{ width: '200px', display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
             <div style={{ height: '50px' }}></div>

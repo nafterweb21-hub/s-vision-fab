@@ -3,7 +3,7 @@
 import React from "react";
 import { ClipboardList, FileText } from "lucide-react";
 import { SearchableSelect } from "@/components/SearchableSelect";
-import { Card, Field, inputClass, readOnlyClass, selectTriggerClass, textareaClass, type Tone } from "@/components/form-ui";
+import { Card, DocumentNoField, Field, inputClass, readOnlyClass, selectTriggerClass, textareaClass, type NextDocumentNo, type Tone } from "@/components/form-ui";
 
 // Pieces shared by the New and Detail Subcon Request Form screens.
 
@@ -78,6 +78,7 @@ export function SrfFieldsCard({
   onChange,
   readOnly,
   srfNo,
+  docNo,
   employees,
   contactPersons,
   available,
@@ -88,6 +89,8 @@ export function SrfFieldsCard({
   onChange: (patch: Partial<SrfFieldValues>) => void;
   readOnly?: boolean;
   srfNo?: string;
+  /** New forms: the editable next number. */
+  docNo?: NextDocumentNo;
   employees: { id: string; name: string }[];
   contactPersons: { id: string; contactPersonName: string }[];
   /** Most this form may take (PO line qty less other live forms). */
@@ -100,8 +103,16 @@ export function SrfFieldsCard({
   return (
     <Card icon={FileText} tone="indigo" title="Request details" description="Who hands the items over, when they're needed and how many" className="h-full">
       <div className="grid grid-cols-1 gap-x-4 gap-y-3 sm:grid-cols-2">
-        <Field label="SRF No">
-          <div className={`${readOnlyClass} flex items-center font-mono`}>{srfNo || "Assigned on save"}</div>
+        <Field label="SRF No" required={!!docNo?.active}>
+          {docNo ? (
+            <DocumentNoField
+              docNo={docNo}
+              label="SRF number"
+              fallback={<div className={`${readOnlyClass} flex items-center font-mono`}>{srfNo || "Assigned on save"}</div>}
+            />
+          ) : (
+            <div className={`${readOnlyClass} flex items-center font-mono`}>{srfNo || "Assigned on save"}</div>
+          )}
         </Field>
 
         <Field label="SRF Date" required>

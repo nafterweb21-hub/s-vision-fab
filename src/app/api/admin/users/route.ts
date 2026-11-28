@@ -36,6 +36,7 @@ export async function POST(req: NextRequest) {
   const role = body.role as string;
   const isActive = body.isActive !== false;
   const employeeId = body.employeeId ? String(body.employeeId) : null;
+  const terminalSeeAll = body.terminalSeeAll === true;
 
   if (!email || !password || password.length < 8) {
     return NextResponse.json(
@@ -55,7 +56,7 @@ export async function POST(req: NextRequest) {
 
   const passwordHash = await bcrypt.hash(password, 10);
   const user = await prisma.user.create({
-    data: { name: name || null, email, passwordHash, role, isActive, employeeId },
+    data: { name: name || null, email, passwordHash, role, isActive, employeeId, terminalSeeAll },
     select: { id: true, name: true, email: true, role: true, isActive: true, employeeId: true },
   });
   return NextResponse.json(user, { status: 201 });

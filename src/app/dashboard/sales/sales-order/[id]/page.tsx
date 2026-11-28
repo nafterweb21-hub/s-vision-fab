@@ -47,6 +47,8 @@ import {
   selectTriggerSmClass,
   textareaClass,
   textareaSmClass,
+  DocumentNoField,
+  useNextDocumentNo,
 } from "@/components/form-ui";
 import { isSoReadOnly, normalizeSoStatus, soStatusTone, soTransitions, type SoStatus, type SoTransition } from "../so-status";
 import { getFormData } from "./actions";
@@ -88,6 +90,8 @@ export default function SalesOrderFormPage() {
 
   const router = useRouter();
   const isNew = id === "new";
+  // New orders: prefix | editable sequence | suffix (see Admin → Document Numbering).
+  const docNo = useNextDocumentNo("SALES_ORDER", null, isNew);
 
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -349,6 +353,11 @@ export default function SalesOrderFormPage() {
       setShowValidationModal(true);
       return;
     }
+    const resolved = isNew ? docNo.resolve() : {};
+    if (resolved.error) {
+      setErrorMsg(resolved.error);
+      return;
+    }
 
     setSaving(true);
     setErrorMsg("");
@@ -366,6 +375,7 @@ export default function SalesOrderFormPage() {
         taxAmount: Number(taxAmount),
         amountAfterTax: Number(amountAfterTax),
         items: lines,
+        docSequence: resolved.docSequence,
       };
 
       const url = isNew ? `/api/sales/sales-order` : `/api/sales/sales-order/${id}`;
@@ -502,6 +512,13 @@ export default function SalesOrderFormPage() {
           {/* Order details */}
           <Card icon={FileText} tone="indigo" title="Order details" description="Type, owner and customer references">
             <div className="grid gap-x-4 gap-y-3 sm:grid-cols-2 lg:grid-cols-4">
+              <Field label="Sales Order No" required={isNew}>
+                <DocumentNoField
+                  docNo={docNo}
+                  label="Sales order number"
+                  fallback={<input type="text" value={order.orderNo || "Auto-generated on save"} disabled className={`${readOnlyClass} font-mono`} />}
+                />
+              </Field>
               <Field label="Date" required>
                 <input
                   type="date"

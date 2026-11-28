@@ -24,7 +24,7 @@ import {
 } from "lucide-react";
 import { SearchableSelect } from "@/components/SearchableSelect";
 import { customConfirm } from "@/lib/customConfirm";
-import { Card, Field, MetaChip, Segmented, StatusBadge, buttonClass, inputClass, readOnlyClass, selectTriggerClass } from "@/components/form-ui";
+import { Card, DocumentNoField, Field, MetaChip, Segmented, StatusBadge, buttonClass, inputClass, readOnlyClass, selectTriggerClass, useNextDocumentNo } from "@/components/form-ui";
 import { COC_TYPES, type CocType } from "@/lib/coc-types";
 import { COC_STATUS_TONE } from "../coc-status";
 
@@ -89,6 +89,8 @@ const TYPE_ICON = { Final: BadgeCheck, Pressure: Gauge, "Spray Painting": PaintB
 export default function CocForm({ id }: { id: string | null }) {
   const router = useRouter();
   const isEdit = !!id;
+  // New COCs: prefix | editable sequence | suffix (see Admin → Document Numbering).
+  const docNo = useNextDocumentNo("CERTIFICATE_OF_CONFORMITY", null, !isEdit);
 
   const [form, setForm] = useState<FormState>(EMPTY);
   const [saved, setSaved] = useState<string>(JSON.stringify(EMPTY));
@@ -241,12 +243,17 @@ export default function CocForm({ id }: { id: string | null }) {
       setError(`Fill in: ${missing.join(", ")}.`);
       return;
     }
+    const resolved = isEdit ? {} : docNo.resolve();
+    if (resolved.error) {
+      setError(resolved.error);
+      return;
+    }
     setPending("save");
     try {
       const res = await fetch(isEdit ? `/api/qc/coc/${id}` : "/api/qc/coc", {
         method: isEdit ? "PUT" : "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ...form, drawingNo }),
+        body: JSON.stringify({ ...form, drawingNo, docSequence: resolved.docSequence }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Could not save the certificate.");
@@ -406,6 +413,11 @@ export default function CocForm({ id }: { id: string | null }) {
       {/* Type */}
       <Card icon={FileCheck} tone="emerald" title="Certificate type" description="Drives the printout. Pressure and Final share one layout.">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
+          {!isEdit && (
+            <Field label="COC No" required className="sm:w-72">
+              <DocumentNoField docNo={docNo} label="COC number" fallback={<div className={`${readOnlyClass} flex items-center italic`}>Assigned on save</div>} />
+            </Field>
+          )}
           <Field label="Type" required className="min-w-0">
             <Segmented<CocType>
               options={COC_TYPES.map((t) => ({ value: t, label: t, icon: TYPE_ICON[t] }))}

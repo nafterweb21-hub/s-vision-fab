@@ -3,8 +3,8 @@ import { customConfirm } from "@/lib/customConfirm";
 import { toast as hotToast } from "react-hot-toast";
 
 import React, { useState, useEffect, useTransition } from "react";
-import { Handshake, Hash, Loader2, Plus, Save, X } from "lucide-react";
-import { Badge, Field, MetaChip, buttonClass, inputClass } from "@/components/form-ui";
+import { Handshake, Loader2, Plus, Save, X } from "lucide-react";
+import { Badge, DocumentNoField, Field, buttonClass, inputClass, useNextDocumentNo } from "@/components/form-ui";
 import { FormError, ProfileList, ProfilePageHeader, type ProfileRow } from "@/components/master-profile/ProfileParts";
 import { EMPTY_INFO, InfoFields, type InfoForm } from "./InfoFields";
 import {
@@ -12,7 +12,6 @@ import {
   createCustomerProfile,
   toggleCustomerStatus,
   deleteCustomerProfile,
-  getCustomerCodePreview,
 } from "./actions";
 
 interface CustomerSummary {
@@ -41,7 +40,8 @@ export default function CustomerProfilePage() {
   const [newName, setNewName] = useState("");
   const [newInfo, setNewInfo] = useState<InfoForm>(EMPTY_INFO);
   const [formError, setFormError] = useState<string | null>(null);
-  const [previewCode, setPreviewCode] = useState("Auto-generated");
+  // Customer code: prefix | editable sequence | suffix (see Admin → Document Numbering).
+  const docNo = useNextDocumentNo("CUSTOMER", null, isCreateOpen);
 
   const loadCustomers = async () => {
     setIsLoading(true);
@@ -56,14 +56,11 @@ export default function CustomerProfilePage() {
     void Promise.resolve().then(loadCustomers);
   }, []);
 
-  const openCreate = async () => {
+  const openCreate = () => {
     setNewName("");
     setNewInfo(EMPTY_INFO);
     setFormError(null);
-    setPreviewCode("Loading...");
     setIsCreateOpen(true);
-    const code = await getCustomerCodePreview();
-    setPreviewCode(code || "Auto-generated");
   };
 
   const handleCreate = (e: React.FormEvent) => {
@@ -72,9 +69,11 @@ export default function CustomerProfilePage() {
     const name = newName.trim();
     if (!name) return setFormError("Customer Name is required.");
     if (!newInfo.gstin.trim()) return setFormError("GSTIN is required.");
+    const resolved = docNo.resolve();
+    if (resolved.error) return setFormError(resolved.error);
 
     startTransition(async () => {
-      const res = await createCustomerProfile({ customerName: name, ...newInfo });
+      const res = await createCustomerProfile({ customerName: name, ...newInfo, docSequence: resolved.docSequence });
       if (res.success) {
         setIsCreateOpen(false);
         loadCustomers();
@@ -167,9 +166,6 @@ export default function CustomerProfilePage() {
             <div className="flex shrink-0 items-center justify-between gap-3 border-b border-slate-100 px-4 py-2.5">
               <div className="flex min-w-0 items-center gap-2.5">
                 <h3 className="text-[13px] font-semibold text-slate-800">New Customer</h3>
-                <MetaChip icon={Hash} label="Code" title="Assigned automatically on save">
-                  {previewCode}
-                </MetaChip>
               </div>
               <button
                 type="button"
@@ -182,6 +178,9 @@ export default function CustomerProfilePage() {
             </div>
             <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4">
               <FormError message={formError} />
+              <Field label="Customer Code" required>
+                <DocumentNoField docNo={docNo} label="Customer code" fallback={<input type="text" value="Loading..." disabled className={`${inputClass} italic`} />} />
+              </Field>
               <Field label="Customer Name" required help="Must be unique. Cannot be changed after saving.">
                 <input
                   type="text"

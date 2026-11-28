@@ -15,6 +15,8 @@ export type WorkOrderRow = {
   deliveryDate: string | null;
   customerName: string;
   jobDescription: string;
+  /** From the Sales Order line's part; "" when not linked. */
+  partNo: string;
   uom: string;
   status: string;
   qcAcceptance: string | null;
@@ -98,7 +100,7 @@ export default function WorkOrderList({
   const searched = useMemo(() => {
     const q = search.trim().toLowerCase();
     if (!q) return rows;
-    return rows.filter((r) => [r.workOrderNo, r.customerName, r.jobDescription].some((v) => v?.toLowerCase().includes(q)));
+    return rows.filter((r) => [r.workOrderNo, r.customerName, r.partNo, r.jobDescription].some((v) => v?.toLowerCase().includes(q)));
   }, [rows, search]);
 
   const counts = useMemo(() => {
@@ -189,7 +191,7 @@ export default function WorkOrderList({
             <SearchBar
               value={search}
               onChange={setSearch}
-              placeholder="Search by WO No, Customer or Job..."
+              placeholder="Search by WO No, Customer, Part No or Job..."
               refreshing={false}
               hasFilters={hasFilters}
               onClear={clearFilters}
@@ -246,6 +248,7 @@ export default function WorkOrderList({
                 <tr className="border-b border-slate-100 bg-slate-50/70 text-[11px] font-medium uppercase tracking-wide text-slate-500">
                   <th className="py-2 pl-4 pr-3 font-medium">WO No</th>
                   <th className="px-3 py-2 font-medium">Customer</th>
+                  <th className="px-3 py-2 font-medium">Part No</th>
                   <th className="hidden px-3 py-2 font-medium lg:table-cell">Job</th>
                   <th className="hidden px-3 py-2 font-medium md:table-cell">Delivery</th>
                   <th className="hidden w-44 px-3 py-2 font-medium sm:table-cell">Progress</th>
@@ -276,6 +279,9 @@ export default function WorkOrderList({
                           <InitialsAvatar name={wo.customerName} />
                           <span className="truncate font-medium text-slate-800">{wo.customerName}</span>
                         </div>
+                      </td>
+                      <td className="px-3 py-2">
+                        <span className={`whitespace-nowrap font-mono text-xs ${wo.partNo ? "text-slate-700" : "text-slate-300"}`}>{wo.partNo || "—"}</span>
                       </td>
                       <td className="hidden max-w-[260px] px-3 py-2 lg:table-cell">
                         <p className="truncate text-slate-600" title={wo.jobDescription}>{wo.jobDescription}</p>

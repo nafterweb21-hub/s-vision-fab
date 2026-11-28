@@ -15,7 +15,7 @@ import {
   Package,
   ChevronRight,
 } from "lucide-react";
-import { EmptyState, InitialsAvatar, MetaChip, StatusBadge, buttonClass } from "@/components/form-ui";
+import { EmptyState, InitialsAvatar, MetaChip, StatusBadge, buttonClass, useNextDocumentNo } from "@/components/form-ui";
 import { Breadcrumb, ErrorBlock, LoadingBlock, SearchBar } from "@/components/purchasing/DocListParts";
 import { PoLineCard, SrfFieldsCard, fmtDate, srfQuantityError, type SrfFieldValues } from "../SrfParts";
 
@@ -33,6 +33,8 @@ export default function NewSubconRequestFormPage() {
 
   // Step 2: the form
   const [selectedItem, setSelectedItem] = useState<any | null>(null);
+  // Prefix | editable sequence | suffix (see Admin → Document Numbering); SRF numbering is global.
+  const docNo = useNextDocumentNo("SUBCON_REQUEST_FORM", null, true);
   const [employees, setEmployees] = useState<any[]>([]);
   const [values, setValues] = useState<SrfFieldValues>({
     srfDate: today(),
@@ -98,6 +100,8 @@ export default function NewSubconRequestFormPage() {
     if (!values.dateRequired) return hotToast.error("Date Required is required");
     const qtyError = srfQuantityError(values.quantity, selectedItem.availableQuantity);
     if (qtyError) return hotToast.error(qtyError);
+    const resolved = docNo.resolve();
+    if (resolved.error) return hotToast.error(resolved.error);
 
     setSaving(true);
     try {
@@ -108,6 +112,7 @@ export default function NewSubconRequestFormPage() {
           ...values,
           purchaseOrderItemId: selectedItem.id,
           quantity: Number(values.quantity),
+          docSequence: resolved.docSequence,
         }),
       });
       if (!res.ok) {
@@ -293,6 +298,7 @@ export default function NewSubconRequestFormPage() {
         <SrfFieldsCard
           values={values}
           onChange={(patch) => setValues((v) => ({ ...v, ...patch }))}
+          docNo={docNo}
           employees={employees}
           contactPersons={po.supplier?.contactPersons ?? []}
           available={selectedItem.availableQuantity ?? null}

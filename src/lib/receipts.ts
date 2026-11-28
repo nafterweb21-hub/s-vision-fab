@@ -1,7 +1,7 @@
 import { prisma } from "@/lib/prisma";
 import { Prisma } from "@/generated/prisma";
 import { z } from "zod";
-import { nextDocumentNo } from "@/lib/document-numbering";
+import { nextDocumentNo, requestedSequence } from "@/lib/document-numbering";
 import { invoicePaymentStatus } from "@/lib/invoice-payment";
 import { receiptExchangeRate, receiptInvoiceBlockReason } from "@/lib/receipt-rules";
 
@@ -56,7 +56,7 @@ async function checkReceiptTarget(tx: Tx, v: ReceiptInput) {
   return { latestRate: currency.exchangeRate };
 }
 
-export async function createReceipt(input: ReceiptInput & { creatorId: string }) {
+export async function createReceipt(input: ReceiptInput & { creatorId: string; docSequence?: number }) {
   const validated = receiptFormSchema.parse(input);
 
   // The number is taken and the receipt written in one transaction: the
@@ -72,6 +72,8 @@ export async function createReceipt(input: ReceiptInput & { creatorId: string })
     const receiptNo = await nextDocumentNo(tx, "RECEIPT", {
       companyId: validated.companyId,
       isTaken: async (no) => (await tx.receipt.count({ where: { receiptNo: no } })) > 0,
+      // Read from the raw input: the schema parse drops fields it does not know.
+      sequence: requestedSequence(input),
     });
 
     return tx.receipt.create({

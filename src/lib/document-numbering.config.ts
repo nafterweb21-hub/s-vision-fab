@@ -346,7 +346,7 @@ export const DEFAULT_FORMATS: Record<DocType, NumberFormat> = {
 export const MIN_SEQUENCE_LENGTH = 1;
 export const MAX_SEQUENCE_LENGTH = 12;
 
-function periodPart(format: PeriodFormat, at: Date): string {
+export function periodPart(format: PeriodFormat, at: Date): string {
   const yyyy = String(at.getFullYear());
   const yy = yyyy.slice(-2);
   const mm = String(at.getMonth() + 1).padStart(2, '0');

@@ -15,6 +15,7 @@ import {
   GLOBAL_SCOPE,
   docTypeDef,
   formatDocumentNo,
+  periodPart,
   periodKeyFor,
   type DocType,
   type NumberFormat,
@@ -104,6 +105,24 @@ export interface NextDocumentNoOptions {
    * transaction.
    */
   isTaken?: (documentNo: string) => Promise<boolean>;
+  /**
+   * A sequence the user typed in place of the next one. It is used as-is (no
+   * skipping): if that number is already taken the call fails, so the user can
+   * pick another. The counter only moves forward — past this number if it is
+   * ahead of the counter, otherwise it stays where it was.
+   */
+  sequence?: number;
+}
+
+/**
+ * The sequence a create form sent when the user typed over the suggested
+ * number (`docSequence` in the request body), for `nextDocumentNo`'s `sequence`
+ * option. Undefined when the user kept the suggestion.
+ */
+export function requestedSequence(data: unknown): number | undefined {
+  const raw = (data as { docSequence?: unknown } | null | undefined)?.docSequence;
+  if (raw === undefined || raw === null || raw === '') return undefined;
+  return Number(raw);
 }
 
 /** Numbers to skip past before concluding something is wrong with the format. */
@@ -126,6 +145,35 @@ export async function getPreviewNextDocumentNo(docType: DocType, companyId?: str
   return formatDocumentNo(format, sequence, 0, now);
 }
 
+/** The next number split around its sequence, so a form can show the fixed
+ *  parts read-only and let the user edit the sequence between them. */
+export interface DocumentNoParts {
+  head: string;
+  sequence: number;
+  sequenceLength: number;
+  tail: string;
+}
+
+export async function getNextDocumentNoParts(docType: DocType, companyId?: string | null): Promise<DocumentNoParts> {
+  const scopeKey = scopeKeyFor(docType, companyId);
+  const row = await prisma.documentNumberFormat.findUnique({
+    where: { docType_scopeKey: { docType, scopeKey } },
+  });
+
+  const format = row ? toNumberFormat(row as FormatRow, docType) : DEFAULT_FORMATS[docType];
+  const now = new Date();
+  const periodKey = periodKeyFor(format.resetPeriod, now);
+  const sequence = row?.periodKey === periodKey ? row.nextSequence : 1;
+
+  // Mirrors formatDocumentNo: [prefix, period, sequence, suffix] joined by the
+  // separator, empty parts dropped, then the revision.
+  const sep = format.separator;
+  const before = [format.prefix, periodPart(format.periodFormat, now)].filter((part) => part !== '');
+  const head = before.length ? before.join(sep) + sep : '';
+  const tail = (format.suffix ? sep + format.suffix : '') + (format.includeRevision ? '-R0' : '');
+  return { head, sequence, sequenceLength: format.sequenceLength, tail };
+}
+
 /**
  * Takes the next number for `docType` and advances the counter.
  *
@@ -139,7 +187,10 @@ export async function nextDocumentNo(
   docType: DocType,
   options: NextDocumentNoOptions = {},
 ): Promise<string> {
-  const { companyId, revision = 0, isTaken } = options;
+  const { companyId, revision = 0, isTaken, sequence: requested } = options;
+  if (requested !== undefined && (!Number.isInteger(requested) || requested < 1)) {
+    throw new Error('The number must be a whole number of 1 or more.');
+  }
   const scopeKey = scopeKeyFor(docType, companyId);
 
   let row = await lockFormat(tx, docType, scopeKey);
@@ -177,6 +228,22 @@ export async function nextDocumentNo(
   // is also what makes the admin's "next number" edit stick.
   let sequence = row.periodKey === periodKey ? row.nextSequence : 1;
   let documentNo = formatDocumentNo(format, sequence, revision, now);
+
+  if (requested !== undefined) {
+    documentNo = formatDocumentNo(format, requested, revision, now);
+    if (isTaken && (await isTaken(documentNo))) {
+      throw new Error(`${documentNo} is already in use. Enter a different number.`);
+    }
+    if (requested >= sequence) {
+      await tx.documentNumberFormat.update({
+        where: { id: row.id },
+        data: { nextSequence: requested + 1, periodKey },
+      });
+    } else if (row.periodKey !== periodKey) {
+      await tx.documentNumberFormat.update({ where: { id: row.id }, data: { nextSequence: 1, periodKey } });
+    }
+    return documentNo;
+  }
 
   if (isTaken) {
     let skips = 0;

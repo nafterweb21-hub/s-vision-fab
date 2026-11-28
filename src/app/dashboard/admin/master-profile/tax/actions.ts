@@ -76,6 +76,9 @@ export async function updateTaxProfileRate(id: string, taxRate: number) {
     if (!existing) {
       return { success: false, error: "Tax Profile not found." };
     }
+    if (existing.status === "Void") {
+      return { success: false, error: "A voided tax profile cannot be changed." };
+    }
 
     const updatedProfile = await prisma.taxProfile.update({
       where: { id },
@@ -101,6 +104,9 @@ export async function toggleTaxProfileStatus(id: string) {
     if (!existing) {
       return { success: false, error: "Tax Profile not found." };
     }
+    if (existing.status === "Void") {
+      return { success: false, error: "A voided tax profile cannot be re-activated." };
+    }
 
     const newStatus = existing.status === "Active" ? "Inactive" : "Active";
 
@@ -119,7 +125,8 @@ export async function toggleTaxProfileStatus(id: string) {
   }
 }
 
-export async function deleteTaxProfile(id: string) {
+/** Void a tax profile (status "Void"). Kept for audit on past documents; cannot be undone. */
+export async function voidTaxProfile(id: string) {
   try {
     const existing = await prisma.taxProfile.findUnique({
       where: { id },
@@ -128,16 +135,19 @@ export async function deleteTaxProfile(id: string) {
     if (!existing) {
       return { success: false, error: "Tax Profile not found." };
     }
+    if (existing.status === "Void") {
+      return { success: true, data: existing };
+    }
 
-    await prisma.taxProfile.delete({
+    const updatedProfile = await prisma.taxProfile.update({
       where: { id },
+      data: { status: "Void" },
     });
 
     revalidatePath("/dashboard/admin/master-profile/tax");
-    return { success: true };
+    return { success: true, data: updatedProfile };
   } catch (error) {
-    console.error("Failed to delete tax profile:", error);
-    return { success: false, error: (error as Error).message || "Failed to delete tax profile." };
+    console.error("Failed to void tax profile:", error);
+    return { success: false, error: (error as Error).message || "Failed to void tax profile." };
   }
 }
-

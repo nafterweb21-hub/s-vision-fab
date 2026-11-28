@@ -38,6 +38,9 @@ import {
   selectTriggerClass,
   textareaClass,
   type Tone,
+  DocumentNoField,
+  readOnlyClass,
+  useNextDocumentNo,
 } from "@/components/form-ui";
 import { poReceiveLabel, poReceiveTone } from "../../purchase-order/po-status";
 import {
@@ -86,6 +89,8 @@ export default function GoodsReceiveFormPage() {
   // Form State
   const [date, setDate] = useState(new Date().toISOString().slice(0, 10));
   const [companyId, setCompanyId] = useState("");
+  // New documents: prefix | editable sequence | suffix (see Admin → Document Numbering).
+  const docNo = useNextDocumentNo("GOODS_RECEIVE", companyId, isNew);
   const [supplierId, setSupplierId] = useState("");
   const [purchaseOrderId, setPurchaseOrderId] = useState("");
   
@@ -218,7 +223,11 @@ export default function GoodsReceiveFormPage() {
       if (!purchaseOrderId) throw new Error("PO No is mandatory");
       if (!date) throw new Error("GR Date is mandatory");
 
+      const numbering = isNew ? docNo.resolve() : {};
+      if (numbering.error) throw new Error(numbering.error);
+
       const payload = {
+        docSequence: numbering.docSequence,
         date: new Date(date).toISOString(),
         companyId,
         supplierId,
@@ -403,6 +412,17 @@ export default function GoodsReceiveFormPage() {
       <div className="grid min-w-0 grid-cols-1 gap-4 lg:grid-cols-2">
         <Card icon={FileText} tone="indigo" title="Receipt details" description="Pick the supplier and an Issued purchase order" className="h-full">
           <div className="grid grid-cols-1 gap-x-4 gap-y-3 sm:grid-cols-2">
+            <Field label="GR No" required={isNew}>
+              <DocumentNoField
+                docNo={docNo}
+                label="Goods receive number"
+                fallback={
+                  <div className={`${readOnlyClass} flex items-center font-mono`}>
+                    {existing?.grNo || (isNew ? "Select a company" : "—")}
+                  </div>
+                }
+              />
+            </Field>
             <Field label="Company" required className="sm:col-span-2">
               <SearchableSelect
                 value={companyId}

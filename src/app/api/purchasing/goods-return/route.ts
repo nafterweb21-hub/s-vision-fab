@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { toUserMessage } from "@/lib/api-error";
-import { nextDocumentNo } from "@/lib/document-numbering";
+import { nextDocumentNo, requestedSequence } from "@/lib/document-numbering";
 
 export async function GET(req: Request) {
   try {
@@ -53,6 +53,8 @@ export async function POST(req: Request) {
     const body = await req.json();
 
     const { items, ...rtnData } = body;
+    // docSequence is only for numbering; keep it out of the Prisma data spread.
+    delete rtnData.docSequence;
 
     // The number is taken and the return written in one transaction: the
     // counter's row lock only holds for as long as the transaction does.
@@ -60,6 +62,7 @@ export async function POST(req: Request) {
       const rtnNo = await nextDocumentNo(tx, "GOODS_RETURN", {
         companyId: rtnData.companyId,
         isTaken: async (no) => (await tx.goodsReturn.count({ where: { rtnNo: no } })) > 0,
+        sequence: requestedSequence(body),
       });
 
       return tx.goodsReturn.create({

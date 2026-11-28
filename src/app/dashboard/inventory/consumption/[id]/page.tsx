@@ -10,6 +10,7 @@ import { canCreate, canEdit } from "@/lib/access";
 import { SearchableSelect } from "@/components/SearchableSelect";
 import {
   Card,
+  DocumentNoField,
   Field,
   StatusBadge,
   buttonClass,
@@ -19,6 +20,7 @@ import {
   selectTriggerClass,
   selectTriggerSmClass,
   type Tone,
+  useNextDocumentNo,
 } from "@/components/form-ui";
 import { ErrorBlock, LoadingBlock } from "@/components/purchasing/DocListParts";
 
@@ -75,6 +77,8 @@ export default function ConsumptionFormPage() {
   const { id } = useParams<{ id: string }>();
   const router = useRouter();
   const isNew = id === "new";
+  // New documents: prefix | editable sequence | suffix (see Admin → Document Numbering).
+  const docNo = useNextDocumentNo("MATERIAL_CONSUMPTION", null, isNew);
 
   const { data: session } = useSession();
   const role = session?.user?.role;
@@ -205,9 +209,13 @@ export default function ConsumptionFormPage() {
     if ((submit || isSubmitted) && overIssued.length > 0)
       return toast.error("Some lines issue more than the stock on hand");
 
+    const resolved = isNew ? docNo.resolve() : {};
+    if (resolved.error) return toast.error(resolved.error);
+
     setSaving(true);
     try {
       const payload = {
+        docSequence: resolved.docSequence,
         date,
         workOrderNo,
         issuedById,
@@ -302,6 +310,11 @@ export default function ConsumptionFormPage() {
       <fieldset disabled={isVoid} className="space-y-4 disabled:opacity-60">
         <Card icon={ClipboardList} tone="rose" title="Issue details" description="Which work order the material goes to, and who issued it">
           <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+            {isNew && (
+              <Field label="MC No" required>
+                <DocumentNoField docNo={docNo} label="Material consumption number" fallback={<input type="text" value="Assigned on save" disabled className={`${inputClass} italic`} />} />
+              </Field>
+            )}
             <Field label="Date" required htmlFor="mc-date">
               <input id="mc-date" type="date" value={date} onChange={(e) => setDate(e.target.value)} className={inputClass} />
             </Field>

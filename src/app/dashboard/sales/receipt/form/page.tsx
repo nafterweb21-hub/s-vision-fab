@@ -32,6 +32,8 @@ import {
   readOnlyClass,
   selectTriggerClass,
   textareaClass,
+  DocumentNoField,
+  useNextDocumentNo,
 } from "@/components/form-ui";
 import {
 getReceiptFormData,
@@ -81,6 +83,8 @@ function ReceiptFormContent() {
   });
 
   const [receiptNo, setReceiptNo] = useState("");
+  // New receipts: prefix | editable sequence | suffix, per company (see Admin → Document Numbering).
+  const docNo = useNextDocumentNo("RECEIPT", formData.companyId, !id);
   const [status, setStatus] = useState("Draft");
   // What the saved receipt carries; its exchange rate is frozen unless the invoice or currency changes.
   const [stored, setStored] = useState<{ invoiceId: string; currencyId: string; exchangeRate: string } | null>(null);
@@ -185,6 +189,12 @@ function ReceiptFormContent() {
       }
     }
 
+    const resolved = id ? {} : docNo.resolve();
+    if (resolved.error) {
+      setErrorMsg(resolved.error);
+      return;
+    }
+
     setSaving(true);
     setErrorMsg("");
 
@@ -195,7 +205,7 @@ function ReceiptFormContent() {
         if (!res.success) throw new Error(res.error || "Update failed");
         router.push(`/dashboard/sales/receipt?toast=updated`);
       } else {
-        const res = await createReceiptAction(payload);
+        const res = await createReceiptAction({ ...payload, docSequence: resolved.docSequence });
         if (!res.success) throw new Error(res.error || "Create failed");
         router.push(`/dashboard/sales/receipt?toast=created`);
       }
@@ -306,8 +316,12 @@ function ReceiptFormContent() {
           {/* Receipt details */}
           <Card icon={FileText} tone="indigo" title="Receipt details" description="Number, date, company and creator">
             <div className="grid gap-x-4 gap-y-3 sm:grid-cols-2">
-              <Field label="Receipt No">
-                <input type="text" value={receiptNo || "Auto-generated"} disabled className={`${readOnlyClass} font-mono`} />
+              <Field label="Receipt No" required={!id}>
+                <DocumentNoField
+                  docNo={docNo}
+                  label="Receipt number"
+                  fallback={<input type="text" value={receiptNo || "Auto-generated"} disabled className={`${readOnlyClass} font-mono`} />}
+                />
               </Field>
               <Field label="Date" required>
                 <input

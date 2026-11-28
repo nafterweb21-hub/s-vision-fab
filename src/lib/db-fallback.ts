@@ -308,7 +308,12 @@ export async function saveIncotermProfile(data: {
   remark: string | null;
   status: string;
 }) {
+  if (data.status !== "Active" && data.status !== "Inactive") throw new Error("Status must be Active or Inactive.");
   if (data.id) {
+    const existing = await prisma.incotermProfile.findUnique({ where: { id: data.id } });
+    if (!existing) throw new Error("Incoterm not found.");
+    if (existing.status === "Void") throw new Error("A voided incoterm cannot be changed.");
+    // The incoterm code itself is immutable once saved.
     return prisma.incotermProfile.update({
       where: { id: data.id },
       data: { remark: data.remark, status: data.status },
@@ -323,9 +328,14 @@ export async function saveIncotermProfile(data: {
 }
 
 export async function toggleIncotermStatus(id: string, status: string) {
+  if (status !== "Active" && status !== "Inactive") throw new Error("Status must be Active or Inactive; use Void to void.");
+  const existing = await prisma.incotermProfile.findUnique({ where: { id } });
+  if (!existing) throw new Error("Incoterm not found.");
+  if (existing.status === "Void") throw new Error("A voided incoterm cannot be re-activated.");
   return prisma.incotermProfile.update({ where: { id }, data: { status } });
 }
 
+/** Void an incoterm (status "Void"). Kept for audit; cannot be undone. */
 export async function voidIncotermProfile(id: string) {
   return prisma.incotermProfile.update({ where: { id }, data: { status: "Void" } });
 }

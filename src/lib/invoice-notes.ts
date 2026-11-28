@@ -9,7 +9,7 @@
 // the same invoice-first order receipts and invoice revise use.
 import { prisma } from "@/lib/prisma";
 import { Prisma } from "@/generated/prisma";
-import { nextDocumentNo } from "@/lib/document-numbering";
+import { nextDocumentNo, requestedSequence } from "@/lib/document-numbering";
 import { withRevision } from "@/lib/document-numbering.config";
 import { computeGstBreakup, invoiceGstContext, invoiceGrandTotal, noteLineGstRate } from "@/lib/gst";
 import type { GstBreakup } from "@/lib/gst";
@@ -317,6 +317,7 @@ export async function createNote(type: NoteType, data: any) {
     const invoiceNo = await nextDocumentNo(tx, DOC_CODE[type], {
       companyId: data.companyId,
       isTaken: async (no) => (await tx.invoice.count({ where: { invoiceNo: no } })) > 0,
+      sequence: requestedSequence(data),
     });
     return tx.invoice.create({
       data: { ...header, invoiceNo, revision: 0, balanceDue: total, status: "Draft", items: { create: items } },

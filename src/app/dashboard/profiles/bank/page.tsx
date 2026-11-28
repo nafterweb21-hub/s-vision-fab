@@ -3,7 +3,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import toast from "react-hot-toast";
-import { ArrowLeft, Ban, Landmark, Loader2, Pencil, Plus, Power, Save, SearchX, StickyNote } from "lucide-react";
+import { ArrowLeft, Ban, Landmark, Loader2, Pencil, Plus, Power, Save, SearchX, Star, StickyNote } from "lucide-react";
 import { Badge, Card, EmptyState, Field, StatusBadge, buttonClass, inputClass, textareaClass } from "@/components/form-ui";
 import { ErrorBlock, LoadingBlock, SearchBar, StatusTiles } from "@/components/purchasing/DocListParts";
 import { FormError } from "@/components/master-profile/ProfileParts";
@@ -19,6 +19,8 @@ type BankItem = {
   /** Holds the branch name. */
   branchCode: string | null;
   remark: string | null;
+  /** Pre-selected on new invoices; at most one account is the default. */
+  isDefault: boolean;
   status: string;
   createdAt: string;
   updatedAt: string;
@@ -118,7 +120,10 @@ export default function BankProfilePage() {
       const res = await fetch(API, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: b.id, ...body }) });
       const json = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(json.error || "Failed to update status.");
-      setItems((prev) => prev.map((x) => (x.id === b.id ? { ...x, ...json } : x)));
+      // Setting a default unsets any other, so mirror that locally.
+      setItems((prev) =>
+        prev.map((x) => (x.id === b.id ? { ...x, ...json } : json.isDefault === true ? { ...x, isDefault: false } : x))
+      );
       toast.success(done);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Failed to update status.");
@@ -128,6 +133,12 @@ export default function BankProfilePage() {
   };
 
   const toggle = (b: BankItem) => patchStatus(b, {}, `${b.bankName} ${b.accountNo} is now ${b.status === "Active" ? "Inactive" : "Active"}.`);
+  const toggleDefault = (b: BankItem) =>
+    patchStatus(
+      b,
+      { isDefault: !b.isDefault },
+      b.isDefault ? `${b.bankName} ${b.accountNo} is no longer the default.` : `${b.bankName} ${b.accountNo} is now the default bank account.`
+    );
   const voidBank = async (b: BankItem) => {
     if (!(await customConfirm(`Void ${b.bankName} account ${b.accountNo}? It will no longer be offered on invoices or notes. This cannot be undone.`))) return;
     void patchStatus(b, { status: "Void" }, `${b.bankName} ${b.accountNo} voided.`);
@@ -163,7 +174,7 @@ export default function BankProfilePage() {
           <div className="min-w-0">
             <Breadcrumb />
             <h1 className="text-lg font-semibold leading-tight text-slate-900">Bank Profile</h1>
-            <p className="text-xs text-slate-500">Bank accounts printed on invoices and debit / credit notes. Only active accounts are offered.</p>
+            <p className="text-xs text-slate-500">Bank accounts printed on invoices and debit / credit notes. Only active accounts are offered; the default one is pre-filled on new invoices.</p>
           </div>
         </div>
         {addButton}
@@ -241,6 +252,11 @@ export default function BankProfilePage() {
                           <span className={`truncate font-medium ${voided ? "text-slate-500 line-through" : "text-slate-800"}`} title={b.bankName}>
                             {b.bankName}
                           </span>
+                          {b.isDefault && (
+                            <Badge tone="amber" dot>
+                              Default
+                            </Badge>
+                          )}
                         </div>
                       </td>
                       <td className="px-3 py-2">
@@ -260,6 +276,18 @@ export default function BankProfilePage() {
                       <td className="px-4 py-2">
                         {!voided && (
                           <div className="flex items-center justify-end gap-1.5">
+                            {(b.isDefault || b.status === "Active") && (
+                              <button
+                                type="button"
+                                onClick={() => toggleDefault(b)}
+                                disabled={busy}
+                                className={buttonClass("secondary", "sm")}
+                                title={b.isDefault ? "Remove as default" : "Pre-fill this account on new invoices"}
+                              >
+                                <Star size={12} className={b.isDefault ? "fill-amber-400 text-amber-500" : ""} />
+                                <span className="hidden sm:inline">{b.isDefault ? "Unset default" : "Set default"}</span>
+                              </button>
+                            )}
                             <button type="button" onClick={() => setEditing(b)} className={buttonClass("secondary", "sm")}>
                               <Pencil size={12} /> Edit
                             </button>

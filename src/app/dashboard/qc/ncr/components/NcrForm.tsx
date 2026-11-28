@@ -24,6 +24,7 @@ import {
 } from "lucide-react";
 import {
   Card,
+  DocumentNoField,
   Field,
   MetaChip,
   Segmented,
@@ -34,6 +35,7 @@ import {
   selectTriggerClass,
   textareaClass,
   type Tone,
+  useNextDocumentNo,
 } from "@/components/form-ui";
 import { createNcr, updateNcr } from "../actions";
 
@@ -53,6 +55,8 @@ const fromYesNo = (v: YesNo) => (v === "" ? null : v === "Yes");
 export default function NcrForm({ initialData, formData }: { initialData?: any; formData: any }) {
   const router = useRouter();
   const isEditing = !!initialData;
+  // New NCRs: prefix | editable sequence | suffix (see Admin → Document Numbering).
+  const docNo = useNextDocumentNo("NCR", null, !isEditing);
   const status: string = initialData?.status || "Draft";
   const readOnly = isEditing && status !== "Draft";
 
@@ -191,8 +195,14 @@ export default function NcrForm({ initialData, formData }: { initialData?: any; 
       failureModeIds,
     };
 
+    const resolved = isEditing ? {} : docNo.resolve();
+    if (resolved.error) {
+      setError(resolved.error);
+      return;
+    }
+
     setPending(target);
-    const res = isEditing ? await updateNcr(initialData.id, payload) : await createNcr(payload);
+    const res = isEditing ? await updateNcr(initialData.id, payload) : await createNcr({ ...payload, docSequence: resolved.docSequence });
     if (!res.ok) {
       setError(res.error);
       setPending(null);
@@ -313,8 +323,12 @@ export default function NcrForm({ initialData, formData }: { initialData?: any; 
         {/* 1. Where it happened */}
         <Card icon={Wrench} tone="indigo" title="Work order & process" description="The routing step the rejected quantity came from" className="h-full">
           <div className="grid grid-cols-1 gap-x-4 gap-y-3 sm:grid-cols-2">
-            <Field label="NCR No">
-              <div className={`${readOnlyClass} flex items-center font-mono`}>{initialData?.ncrNo || "Assigned on save"}</div>
+            <Field label="NCR No" required={!isEditing}>
+              <DocumentNoField
+                docNo={docNo}
+                label="NCR number"
+                fallback={<div className={`${readOnlyClass} flex items-center font-mono`}>{initialData?.ncrNo || "Assigned on save"}</div>}
+              />
             </Field>
             <Field label="NCR Date" required>
               <input type="date" value={ncrDate} onChange={(e) => setNcrDate(e.target.value)} disabled={readOnly} className={inputClass} />

@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { poShipToData } from "@/lib/po-ship-to";
 import { prisma } from "@/lib/prisma";
-import { nextDocumentNo } from "@/lib/document-numbering";
+import { nextDocumentNo, requestedSequence } from "@/lib/document-numbering";
 import { recomputePrPoStatus } from "@/lib/pr-po-status";
 import { requirePermission } from "@/lib/authz";
 
@@ -69,6 +69,7 @@ export async function POST(req: Request) {
       const poNo = await nextDocumentNo(tx, "PURCHASE_ORDER", {
         companyId: body.companyId,
         isTaken: async (no) => (await tx.purchaseOrder.count({ where: { poNo: no } })) > 0,
+        sequence: requestedSequence(body),
       });
 
       const finalSupplierId = body.supplierId;

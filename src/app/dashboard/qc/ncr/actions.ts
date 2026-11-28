@@ -2,7 +2,7 @@
 
 import { prisma } from "@/lib/prisma";
 import { revalidatePath } from "next/cache";
-import { nextDocumentNo } from "@/lib/document-numbering";
+import { nextDocumentNo, requestedSequence } from "@/lib/document-numbering";
 
 import { RecordStatus } from "@/lib/status";
 export async function getNcrFormData() {
@@ -137,7 +137,7 @@ export type NcrSaveResult = { ok: true; id: string; ncrNo: string } | { ok: fals
 
 export async function createNcr(data: any): Promise<NcrSaveResult> {
   try {
-    const { failureModeIds, ...ncrData } = data;
+    const { failureModeIds, docSequence, ...ncrData } = data;
     assertNcrSavable(ncrData);
 
     // The number is taken and the NCR written in one transaction: the counter's
@@ -145,6 +145,7 @@ export async function createNcr(data: any): Promise<NcrSaveResult> {
     const newNcr = await prisma.$transaction(async (tx) => {
       const ncrNo = await nextDocumentNo(tx, "NCR", {
         isTaken: async (no) => (await tx.ncr.count({ where: { ncrNo: no } })) > 0,
+        sequence: requestedSequence({ docSequence }),
       });
 
       return tx.ncr.create({
