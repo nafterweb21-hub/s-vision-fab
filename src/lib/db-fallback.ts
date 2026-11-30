@@ -4,6 +4,7 @@
 // schema's `name`/`description` so existing routes don't need changes.
 
 import { prisma } from "@/lib/prisma";
+import * as mt from "@/lib/material-types";
 
 // ===== Users =====
 export async function getUsers() {
@@ -18,62 +19,84 @@ export async function getUsers() {
 
 // ===== Material Categories =====
 // External shape uses { category, remark }; schema uses { name, description }.
-function fromCategoryRow(row: any) {
+type CategoryRow = { id: string; name: string; description: string | null; status: string; createdAt: Date; updatedAt: Date; _count?: { materials: number } };
+
+function fromCategoryRow(row: CategoryRow) {
   return {
     id: row.id,
     category: row.name,
     remark: row.description,
     status: row.status,
+    createdAt: row.createdAt,
+    updatedAt: row.updatedAt,
+    /** Material profiles filed under this category (any status). */
+    materialCount: row._count?.materials ?? 0,
   };
 }
 
+const withCount = { _count: { select: { materials: true } } } as const;
+
+function checkCategoryStatus(status: string) {
+  if (status !== "Active" && status !== "Inactive") throw new Error("Status must be Active or Inactive; use Void to void.");
+}
+
+async function editableCategory(id: string) {
+  const existing = await prisma.materialCategory.findUnique({ where: { id }, select: { status: true } });
+  if (!existing) throw new Error("Category not found.");
+  if (existing.status === "Void") throw new Error("A voided category cannot be changed.");
+}
+
 export async function getMaterialCategories() {
-  const rows = await prisma.materialCategory.findMany({ orderBy: { name: "asc" } });
+  const rows = await prisma.materialCategory.findMany({ orderBy: { name: "asc" }, include: withCount });
   return rows.map(fromCategoryRow);
 }
 
+/** The category name is fixed once saved; only the remark and Active/Inactive status change. */
 export async function saveMaterialCategory(data: {
   id?: string;
   category: string;
   remark: string | null;
   status: string;
 }) {
+  checkCategoryStatus(data.status);
+  const remark = data.remark?.trim() || null;
   if (data.id) {
+    await editableCategory(data.id);
     const updated = await prisma.materialCategory.update({
       where: { id: data.id },
-      data: {
-        description: data.remark,
-        status: data.status,
-      },
+      data: { description: remark, status: data.status },
+      include: withCount,
     });
     return fromCategoryRow(updated);
   }
-  const dup = await prisma.materialCategory.findUnique({ where: { name: data.category } });
-  if (dup) throw new Error(`Category "${data.category}" already exists.`);
+  const name = data.category.trim();
+  const dup = await prisma.materialCategory.findUnique({ where: { name } });
+  if (dup) throw new Error(`Category "${name}" already exists.`);
 
   const created = await prisma.materialCategory.create({
-    data: {
-      name: data.category,
-      description: data.remark,
-      status: data.status,
-    },
+    data: { name, description: remark, status: data.status },
+    include: withCount,
   });
   return fromCategoryRow(created);
 }
 
 export async function toggleMaterialCategoryStatus(id: string, status: string) {
-  const row = await prisma.materialCategory.update({ where: { id }, data: { status } });
+  checkCategoryStatus(status);
+  await editableCategory(id);
+  const row = await prisma.materialCategory.update({ where: { id }, data: { status }, include: withCount });
   return fromCategoryRow(row);
 }
 
+/** Void a category (status "Void"). Materials already filed under it keep it. Cannot be undone. */
 export async function voidMaterialCategory(id: string) {
-  const row = await prisma.materialCategory.update({ where: { id }, data: { status: "Void" } });
+  const row = await prisma.materialCategory.update({ where: { id }, data: { status: "Void" }, include: withCount });
   return fromCategoryRow(row);
 }
 
 // ===== Material Types =====
+// Delegates to lib/material-types so the API and the server actions share one set of rules.
 export async function getMaterialTypes() {
-  return prisma.materialType.findMany({ orderBy: { type: "asc" } });
+  return mt.getMaterialTypes();
 }
 
 export async function saveMaterialType(data: {
@@ -82,26 +105,16 @@ export async function saveMaterialType(data: {
   remark: string | null;
   status: string;
 }) {
-  if (data.id) {
-    return prisma.materialType.update({
-      where: { id: data.id },
-      data: { remark: data.remark, status: data.status },
-    });
-  }
-  const dup = await prisma.materialType.findUnique({ where: { type: data.type } });
-  if (dup) throw new Error(`Material Type "${data.type}" already exists.`);
-
-  return prisma.materialType.create({
-    data: { type: data.type, remark: data.remark, status: data.status },
-  });
+  if (data.id) return mt.updateMaterialType(data.id, { remark: data.remark, status: data.status });
+  return mt.createMaterialType(data);
 }
 
 export async function toggleMaterialTypeStatus(id: string, status: string) {
-  return prisma.materialType.update({ where: { id }, data: { status } });
+  return mt.updateMaterialType(id, { status });
 }
 
 export async function voidMaterialType(id: string) {
-  return prisma.materialType.update({ where: { id }, data: { status: "Void" } });
+  return mt.voidMaterialType(id);
 }
 
 // ===== Main Processes =====

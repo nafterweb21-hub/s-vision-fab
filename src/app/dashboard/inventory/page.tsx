@@ -16,12 +16,12 @@ import {
   Plus,
   RefreshCw,
   SearchX,
-  Trash2,
+  Ban,
 } from "lucide-react";
 import { canCreate, canEdit, canDelete } from "@/lib/access";
 import { customConfirm } from "@/lib/customConfirm";
 import { toast as hotToast } from "react-hot-toast";
-import { deleteMaterialProfile } from "@/app/dashboard/master-profile/material/actions";
+import { voidMaterialProfile } from "@/app/dashboard/master-profile/material/actions";
 import { Badge, EmptyState, Segmented, TONES, buttonClass, type Tone } from "@/components/form-ui";
 import { ErrorBlock, LoadingBlock, SearchBar, fmtDate } from "@/components/purchasing/DocListParts";
 import MovementModal from "./movement-modal";
@@ -145,23 +145,23 @@ export default function InventoryPage() {
     setRefreshing(false);
   }
 
-  // Summary rows are Material Profiles, so editing and deleting them is governed
-  // by that module, not by Inventory.
+  // Summary rows are Material Profiles, so editing and voiding them is governed
+  // by that module, not by Inventory. Voiding needs the module's delete right.
   const role = session?.user?.role;
   const permissions = session?.user?.permissions;
   const allowEdit = canEdit(permissions, "MATERIAL_PROFILE", role);
   const allowDelete = canDelete(permissions, "MATERIAL_PROFILE", role);
 
-  async function handleDeleteMaterial(row: InventorySummary) {
+  async function handleVoidMaterial(row: InventorySummary) {
     const label = row.partNo || row.description;
-    if (!(await customConfirm(`Delete material "${label}"? This action cannot be undone.`))) return;
+    if (!(await customConfirm(`Void material "${label}"? It will no longer be offered on new POs and PRs; its stock and history stay here. This cannot be undone.`))) return;
 
-    const res = await deleteMaterialProfile(row.id);
+    const res = await voidMaterialProfile(row.id);
     if (res.success) {
-      hotToast.success("Material deleted");
+      hotToast.success("Material voided");
       fetchSummary();
     } else {
-      hotToast.error(res.error || "Failed to delete material");
+      hotToast.error(res.error || "Failed to void material");
     }
   }
 
@@ -293,7 +293,7 @@ export default function InventoryPage() {
             onOpenMovement={(id, desc) => setMovement({ id, desc })}
             allowEdit={allowEdit}
             allowDelete={allowDelete}
-            onDelete={handleDeleteMaterial}
+            onVoid={handleVoidMaterial}
           />
         ) : (
           <WorkOrderList rows={visibleWo} hasFilters={hasFilters} onClear={clearFilters} />
@@ -450,7 +450,7 @@ function SummaryTable({
   onOpenMovement,
   allowEdit,
   allowDelete,
-  onDelete,
+  onVoid,
 }: {
   rows: InventorySummary[];
   hasFilters: boolean;
@@ -458,7 +458,7 @@ function SummaryTable({
   onOpenMovement: (id: string, desc: string) => void;
   allowEdit: boolean;
   allowDelete: boolean;
-  onDelete: (row: InventorySummary) => void;
+  onVoid: (row: InventorySummary) => void;
 }) {
   if (rows.length === 0) {
     return (
@@ -509,7 +509,7 @@ function SummaryTable({
                   </div>
                 </td>
                 <td className="hidden px-3 py-2 lg:table-cell">
-                  <Badge tone={r.materialStatus === "Active" ? "emerald" : "slate"} dot>
+                  <Badge tone={r.materialStatus === "Active" ? "emerald" : r.materialStatus === "Void" ? "rose" : "slate"} dot>
                     {r.materialStatus || "—"}
                   </Badge>
                 </td>
@@ -550,9 +550,9 @@ function SummaryTable({
                       <ArrowLeftRight size={12} /> Movements
                     </button>
                     {/* Rows are Material Profiles — edit them where they live. */}
-                    {allowEdit && (
+                    {allowEdit && r.materialStatus !== "Void" && (
                       <Link
-                        href={`/dashboard/master-profile/material/${r.id}/edit`}
+                        href={`/dashboard/master-profile/material?edit=${encodeURIComponent(r.id)}`}
                         className={buttonClass("ghost", "sm", "w-7 px-0")}
                         title="Edit material profile"
                         aria-label="Edit material profile"
@@ -560,15 +560,15 @@ function SummaryTable({
                         <Edit2 size={13} />
                       </Link>
                     )}
-                    {allowDelete && (
+                    {allowDelete && r.materialStatus !== "Void" && (
                       <button
                         type="button"
-                        onClick={() => onDelete(r)}
+                        onClick={() => onVoid(r)}
                         className={buttonClass("ghost", "sm", "w-7 px-0 hover:bg-rose-50 hover:text-rose-600")}
-                        title="Delete material profile"
-                        aria-label="Delete material profile"
+                        title="Void material profile"
+                        aria-label="Void material profile"
                       >
-                        <Trash2 size={13} />
+                        <Ban size={13} />
                       </button>
                     )}
                   </div>

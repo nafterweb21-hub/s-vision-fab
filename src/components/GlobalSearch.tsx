@@ -44,7 +44,6 @@ const PAGES = [
   { title: "Main Process Profile", href: "/dashboard/master-profile/main-process" },
   { title: "Incoterm Profile", href: "/dashboard/profiles/incoterm" },
   { title: "Material Type Profile", href: "/dashboard/master-profile/material-type" },
-  { title: "Finished Goods Profile (Admin)", href: "/dashboard/admin/master-profile/finished-good" },
   { title: "Finished Good Profile", href: "/dashboard/profiles/finished-good" },
   { title: "Welding Type Profile", href: "/dashboard/master-profile/welding-type" },
   { title: "Joint Profile", href: "/dashboard/master-profile/joint" },

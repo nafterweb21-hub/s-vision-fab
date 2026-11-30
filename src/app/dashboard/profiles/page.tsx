@@ -652,7 +652,7 @@ const MASTER_CATEGORIES = [
         id: "material-type",
         name: "Material Type Profile",
         active: true,
-        href: "/dashboard/profiles/material-types",
+        href: "/dashboard/master-profile/material-type",
         desc: "Groups items into specific material types (e.g. Stainless Steel).",
         rules: [
           "Used to categorize material types for WO - Welding.",

@@ -63,6 +63,7 @@ export const PROFILE_REGISTRY: Record<string, ProfileMeta> = {
     mandatoryFields: ["uomName"],
     uniqueFields: ["uomName"],
     searchFields: ["uomName", "remarks"],
+    voidOnly: true,
     fields: [
       { name: "uomName", label: "UOM Name", type: "text", required: true, placeholder: "e.g. PCS" },
       { name: "remarks", label: "Remarks", type: "text", placeholder: "Optional" },
@@ -122,6 +123,7 @@ export const PROFILE_REGISTRY: Record<string, ProfileMeta> = {
     mandatoryFields: ["description"],
     uniqueFields: ["partNo", "description"],
     searchFields: ["partNo", "description", "remark"],
+    voidOnly: true,
     fields: [
       { name: "description", label: "Description", type: "text", required: true },
       { name: "partNo", label: "Part No", type: "text", placeholder: "Optional" },

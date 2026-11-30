@@ -1,304 +1,406 @@
 "use client";
+
+import React, { useCallback, useEffect, useMemo, useState } from "react";
+import Link from "next/link";
+import toast from "react-hot-toast";
+import { ArrowLeft, Ban, FolderTree, Loader2, Lock, Pencil, Plus, Power, Save, SearchX, StickyNote } from "lucide-react";
+import { Badge, Card, EmptyState, Field, Segmented, StatusBadge, buttonClass, inputClass, readOnlyClass, textareaClass } from "@/components/form-ui";
+import { ErrorBlock, LoadingBlock, SearchBar, StatusTiles } from "@/components/purchasing/DocListParts";
+import { FormError } from "@/components/master-profile/ProfileParts";
 import { customConfirm } from "@/lib/customConfirm";
-import { toast as hotToast } from "react-hot-toast";
 
-import React, { useState, useEffect } from "react";
-import { useSearchParams, useRouter } from "next/navigation";
-
-interface MaterialCategory {
+type CategoryItem = {
   id: string;
+  /** Category name — immutable once saved. */
   category: string;
   remark: string | null;
   status: string;
+  createdAt: string;
+  updatedAt: string;
+  /** Material profiles filed under this category (any status). */
+  materialCount: number;
+};
+
+const TABS = ["All", "Active", "Inactive", "Void"] as const;
+type Tab = (typeof TABS)[number];
+
+const API = "/api/profiles/material-categories";
+const MATERIALS = "/dashboard/master-profile/material";
+
+const fmtDate = (d: string) => new Date(d).toLocaleDateString(undefined, { day: "2-digit", month: "short", year: "numeric" });
+
+function Breadcrumb({ current, onRoot }: { current?: string; onRoot?: () => void }) {
+  return (
+    <nav className="mb-0.5 flex items-center gap-1 text-[11px] text-slate-400">
+      <Link href="/dashboard" className="hover:text-slate-600">Dashboard</Link>
+      <span>/</span>
+      <Link href="/dashboard/profiles" className="hover:text-slate-600">Profiles</Link>
+      <span>/</span>
+      {current ? (
+        <>
+          <button type="button" onClick={onRoot} className="hover:text-slate-600">Material Category Profile</button>
+          <span>/</span>
+          <span className="text-slate-500">{current}</span>
+        </>
+      ) : (
+        <span className="text-slate-500">Material Category Profile</span>
+      )}
+    </nav>
+  );
 }
 
-export default function MaterialCategoriesPage() {
-  const router = useRouter();
-  const searchParams = useSearchParams();
-
-  const [categories, setCategories] = useState<MaterialCategory[]>([]);
+export default function MaterialCategoryPage() {
+  const [items, setItems] = useState<CategoryItem[]>([]);
   const [loading, setLoading] = useState(true);
-  const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [search, setSearch] = useState("");
+  const [tab, setTab] = useState<Tab>("All");
+  /** null = list; "new" = create form; a CategoryItem = edit form. */
+  const [editing, setEditing] = useState<CategoryItem | "new" | null>(null);
 
-  // Fetch initial data
-  const loadData = async () => {
+  const load = useCallback(async () => {
     setLoading(true);
-    setErrorMessage(null);
+    setError(null);
     try {
-      const res = await fetch("/api/profiles/material-categories");
-      if (!res.ok) {
-        throw new Error("Failed to load backend configurations.");
-      }
-      const data = await res.json();
-      setCategories(data);
-    } catch (err: any) {
-      setErrorMessage(err.message || "An unexpected error occurred while loading material categories.");
+      const res = await fetch(API);
+      if (!res.ok) throw new Error("Failed to load material categories.");
+      setItems(await res.json());
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to load material categories.");
     } finally {
       setLoading(false);
     }
-  };
-
-  useEffect(() => {
-    loadData();
   }, []);
 
-  const triggerToast = (msg: string) => {
-    setToastMessage(msg);
-    setTimeout(() => {
-      setToastMessage(null);
-    }, 4000);
-  };
-
-  // Toast listener for sub-page redirect notifications
-  const toastType = searchParams.get("toast");
   useEffect(() => {
-    if (toastType === "created") {
-      triggerToast("New material category created successfully.");
-      router.replace("/dashboard/profiles/material-categories");
-    } else if (toastType === "updated") {
-      triggerToast("Material category updated successfully.");
-      router.replace("/dashboard/profiles/material-categories");
+    void Promise.resolve().then(load);
+  }, [load]);
+
+  const counts = useMemo(() => {
+    const c: Record<Tab, number> = { All: 0, Active: 0, Inactive: 0, Void: 0 };
+    for (const x of items) {
+      if (x.status === "Void") c.Void += 1;
+      else {
+        c.All += 1;
+        if (x.status === "Active") c.Active += 1;
+        else c.Inactive += 1;
+      }
     }
-  }, [toastType, router]);
+    return c;
+  }, [items]);
 
-  // Navigate to Create page
-  const handleCreateOpen = () => {
-    router.push("/dashboard/profiles/material-categories/create");
+  const q = search.trim().toLowerCase();
+  const visible = items
+    .filter((x) => (tab === "All" ? x.status !== "Void" : tab === "Inactive" ? x.status !== "Active" && x.status !== "Void" : x.status === tab))
+    .filter((x) => !q || x.category.toLowerCase().includes(q) || (x.remark || "").toLowerCase().includes(q))
+    .sort((a, b) => a.category.localeCompare(b.category));
+  const hasFilters = q !== "" || tab !== "All";
+  const clearFilters = () => {
+    setSearch("");
+    setTab("All");
   };
 
-  // Navigate to Edit page
-  const handleEditOpen = (category: MaterialCategory) => {
-    router.push(`/dashboard/profiles/material-categories/edit/${category.id}`);
-  };
-
-  // Toggle status between Active and Inactive
-  const handleToggleStatus = async (id: string, currentStatus: string) => {
-    const nextStatus = currentStatus === "Active" ? "Inactive" : "Active";
+  const send = async (x: CategoryItem, init: RequestInit, next: Partial<CategoryItem>, done: string) => {
+    setBusyId(x.id);
     try {
-      const res = await fetch(`/api/profiles/material-categories/${id}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ status: nextStatus }),
-      });
-
-      if (!res.ok) throw new Error("Failed to update status.");
-      
-      // Update local state
-      setCategories((prev) =>
-        prev.map((c) => (c.id === id ? { ...c, status: nextStatus } : c))
-      );
-      triggerToast(`Category status successfully set to ${nextStatus}.`);
-    } catch (err: any) {
-      hotToast.error(err.message || "Could not toggle status.");
+      const res = await fetch(`${API}/${x.id}`, { ...init, headers: { "Content-Type": "application/json" } });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(json.error || "Failed to update category.");
+      setItems((prev) => prev.map((y) => (y.id === x.id ? { ...y, ...next } : y)));
+      toast.success(done);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to update category.");
+    } finally {
+      setBusyId(null);
     }
   };
 
-  // Void a category (No delete - Void only)
-  const handleVoidCategory = async (id: string) => {
-    if (!await customConfirm("Are you sure you want to VOID this material category? Voided records cannot be restored and running audit logs are permanently maintained.")) {
+  const toggle = (x: CategoryItem) => {
+    const status = x.status === "Active" ? "Inactive" : "Active";
+    return send(x, { method: "PATCH", body: JSON.stringify({ status }) }, { status }, `${x.category} is now ${status}.`);
+  };
+  const voidItem = async (x: CategoryItem) => {
+    const used = x.materialCount > 0 ? ` The ${x.materialCount} material${x.materialCount === 1 ? "" : "s"} filed under it keep it.` : "";
+    if (!(await customConfirm(`Void category "${x.category}"? It will no longer be offered on new materials.${used} This cannot be undone.`))) return;
+    // DELETE on this route voids the record (no hard delete).
+    void send(x, { method: "DELETE" }, { status: "Void" }, `${x.category} voided.`);
+  };
+
+  if (editing) {
+    return (
+      <CategoryForm
+        item={editing === "new" ? null : editing}
+        onCancel={() => setEditing(null)}
+        onSaved={(saved, isNew) => {
+          setItems((prev) => (isNew ? [saved, ...prev] : prev.map((x) => (x.id === saved.id ? saved : x))));
+          setEditing(null);
+        }}
+      />
+    );
+  }
+
+  const addButton = (
+    <button type="button" onClick={() => setEditing("new")} className={buttonClass("primary", "md")}>
+      <Plus size={14} /> New Category
+    </button>
+  );
+  const firstLoad = loading && items.length === 0;
+
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+        <div className="flex min-w-0 items-center gap-3">
+          <span className="hidden h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-indigo-600 to-violet-600 text-white shadow-sm shadow-indigo-600/20 sm:inline-flex">
+            <FolderTree size={18} />
+          </span>
+          <div className="min-w-0">
+            <Breadcrumb />
+            <h1 className="text-lg font-semibold leading-tight text-slate-900">Material Category Profile</h1>
+            <p className="text-xs text-slate-500">
+              Groups for the <Link href={MATERIALS} className="font-medium text-indigo-600 hover:underline">Material Profile</Link>, e.g. Raw Plates or Welding Rods. Only active categories are offered on new materials.
+            </p>
+          </div>
+        </div>
+        {addButton}
+      </div>
+
+      <StatusTiles
+        tabs={TABS}
+        tab={tab}
+        onTab={setTab}
+        count={(t) => (firstLoad ? null : counts[t])}
+        label={(t) => (t === "All" ? "All categories" : t === "Void" ? "Voided" : t)}
+        tone={(t) => (t === "All" ? "indigo" : t === "Active" ? "emerald" : t === "Void" ? "rose" : "slate")}
+      />
+
+      <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
+        <SearchBar
+          value={search}
+          onChange={setSearch}
+          placeholder="Search by category or remark..."
+          refreshing={loading && items.length > 0}
+          hasFilters={hasFilters}
+          onClear={clearFilters}
+        />
+
+        {firstLoad ? (
+          <LoadingBlock label="Loading material categories..." />
+        ) : error ? (
+          <div>
+            <ErrorBlock message={error} />
+            <div className="px-4 pb-4">
+              <button type="button" onClick={load} className={buttonClass("secondary", "md")}>
+                Retry
+              </button>
+            </div>
+          </div>
+        ) : visible.length === 0 ? (
+          hasFilters ? (
+            <EmptyState
+              icon={SearchX}
+              tone="slate"
+              title="No categories match these filters"
+              action={
+                <button type="button" onClick={clearFilters} className={buttonClass("secondary", "md")}>
+                  Clear filters
+                </button>
+              }
+            />
+          ) : (
+            <EmptyState icon={FolderTree} title="No material categories yet." description="Add the groups your materials fall into, e.g. Raw Plates." action={addButton} />
+          )
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-[13px]">
+              <thead>
+                <tr className="border-b border-slate-100 bg-slate-50/70 text-[11px] font-medium uppercase tracking-wide text-slate-500">
+                  <th className="py-2 pl-4 pr-3 font-medium">Category</th>
+                  <th className="px-3 py-2 text-right font-medium">Materials</th>
+                  <th className="hidden px-3 py-2 font-medium md:table-cell">Remark</th>
+                  <th className="hidden px-3 py-2 font-medium lg:table-cell">Updated</th>
+                  <th className="px-3 py-2 font-medium">Status</th>
+                  <th className="px-4 py-2 text-right font-medium">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {visible.map((x) => {
+                  const voided = x.status === "Void";
+                  const busy = busyId === x.id;
+                  return (
+                    <tr key={x.id} className={`group transition-colors ${voided ? "opacity-60" : "hover:bg-indigo-50/40"}`}>
+                      <td className="py-2 pl-4 pr-3">
+                        <div className="flex min-w-0 max-w-[320px] items-center gap-2">
+                          <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-indigo-50 text-indigo-600 ring-1 ring-inset ring-indigo-600/15">
+                            <FolderTree size={13} />
+                          </span>
+                          <span className={`truncate font-medium ${voided ? "text-slate-500 line-through" : "text-slate-800"}`} title={x.category}>
+                            {x.category}
+                          </span>
+                        </div>
+                      </td>
+                      <td className="whitespace-nowrap px-3 py-2 text-right">
+                        <span className={`font-mono tabular-nums ${x.materialCount ? "font-semibold text-slate-900" : "text-slate-300"}`}>{x.materialCount}</span>
+                      </td>
+                      <td className="hidden max-w-[380px] px-3 py-2 md:table-cell">
+                        <p className={`truncate text-xs ${x.remark ? "text-slate-600" : "text-slate-300"}`} title={x.remark || ""}>{x.remark || "—"}</p>
+                      </td>
+                      <td className="hidden whitespace-nowrap px-3 py-2 text-xs text-slate-500 lg:table-cell">{fmtDate(x.updatedAt)}</td>
+                      <td className="px-3 py-2">
+                        <StatusBadge status={x.status} tone={voided ? "rose" : undefined} />
+                      </td>
+                      <td className="px-4 py-2">
+                        {!voided && (
+                          <div className="flex items-center justify-end gap-1.5">
+                            <button type="button" onClick={() => setEditing(x)} className={buttonClass("secondary", "sm")}>
+                              <Pencil size={12} /> Edit
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => toggle(x)}
+                              disabled={busy}
+                              className={buttonClass(x.status === "Active" ? "warn" : "success", "sm")}
+                              title={x.status === "Active" ? "Deactivate" : "Activate"}
+                            >
+                              <Power size={12} />
+                              <span className="hidden sm:inline">{x.status === "Active" ? "Deactivate" : "Activate"}</span>
+                            </button>
+                            <button type="button" onClick={() => voidItem(x)} disabled={busy} className={buttonClass("danger", "sm")} title="Void">
+                              <Ban size={12} />
+                              <span className="hidden sm:inline">Void</span>
+                            </button>
+                          </div>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+
+      {!error && items.length > 0 && (
+        <p className="px-1 text-[11px] text-slate-400">
+          Showing <span className="font-medium tabular-nums text-slate-600">{visible.length}</span> of{" "}
+          <span className="font-medium tabular-nums text-slate-600">{items.length}</span> categories
+        </p>
+      )}
+    </div>
+  );
+}
+
+function CategoryForm({ item, onCancel, onSaved }: { item: CategoryItem | null; onCancel: () => void; onSaved: (saved: CategoryItem, isNew: boolean) => void }) {
+  const isEdit = !!item;
+  const [category, setCategory] = useState(item?.category ?? "");
+  const [remark, setRemark] = useState(item?.remark ?? "");
+  const [status, setStatus] = useState<"Active" | "Inactive">(item?.status === "Inactive" ? "Inactive" : "Active");
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [missing, setMissing] = useState(false);
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    const name = category.trim();
+    if (!name) {
+      setMissing(true);
+      setError("Please fill: Category Name.");
       return;
     }
 
+    setSaving(true);
     try {
-      const res = await fetch(`/api/profiles/material-categories/${id}`, {
-        method: "DELETE",
+      const res = await fetch(isEdit ? `${API}/${item!.id}` : API, {
+        method: isEdit ? "PUT" : "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ category: name, remark: remark.trim() || null, status }),
       });
-
-      if (!res.ok) throw new Error("Failed to void category.");
-
-      setCategories((prev) =>
-        prev.map((c) => (c.id === id ? { ...c, status: "Void" } : c))
-      );
-      triggerToast("Material category voided successfully.");
-    } catch (err: any) {
-      hotToast.error(err.message || "Failed to void category.");
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(json.error || "Failed to save category.");
+      toast.success(isEdit ? "Category updated." : "Category created.");
+      onSaved(json.data as CategoryItem, !isEdit);
+    } catch (er) {
+      setError(er instanceof Error ? er.message : "Failed to save category.");
+      setSaving(false);
     }
   };
 
-  // Filter categories by status
-  const activeCategories = categories.filter((c) => c.status !== "Void");
-  const voidedCategories = categories.filter((c) => c.status === "Void");
+  const title = isEdit ? item!.category : category.trim() || "New Category";
 
   return (
-    <div className="space-y-6 animate-fade-in relative">
-      
-      {/* Toast Notice */}
-      {toastMessage && (
-        <div className="fixed top-6 right-6 z-50 flex items-center gap-3 rounded-xl bg-blue-900 px-4 py-3.5 text-xs font-bold text-white shadow-xl border border-blue-800 transition-all duration-300 transform translate-y-0">
-          <span className="flex h-2 w-2 rounded-full bg-emerald-500"></span>
-          {toastMessage}
-        </div>
-      )}
-
-      {/* Header section */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-        <div>
-          <div className="flex items-center gap-2 text-xs font-semibold text-indigo-600 uppercase tracking-wider">
-            <a href="/dashboard/profiles" className="hover:underline">Master Profiles</a>
-            <span>/</span>
-            <span>Material Category Profile</span>
+    <form onSubmit={submit} className="w-full space-y-4" noValidate>
+      <div className="sticky top-0 z-20 -mx-1 overflow-hidden rounded-xl border border-slate-200 bg-white/90 shadow-[0_1px_3px_rgba(15,23,42,0.06)] backdrop-blur-md">
+        <div className="h-0.5 bg-gradient-to-r from-indigo-500 via-indigo-500 to-violet-500" />
+        <div className="flex flex-col gap-2.5 px-4 py-2.5 lg:flex-row lg:items-center lg:justify-between">
+          <div className="flex min-w-0 items-center gap-3">
+            <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-indigo-50 text-indigo-600 ring-1 ring-inset ring-indigo-600/15">
+              <FolderTree size={15} />
+            </span>
+            <div className="min-w-0 space-y-0.5">
+              <div className="hidden sm:block">
+                <Breadcrumb current={isEdit ? "Edit" : "New"} onRoot={onCancel} />
+              </div>
+              <button type="button" onClick={onCancel} className="inline-flex items-center gap-1 text-[11px] text-slate-500 hover:text-indigo-600 sm:hidden">
+                <ArrowLeft size={12} /> Material Category Profile
+              </button>
+              <div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1">
+                <h1 className="truncate text-lg font-semibold leading-tight text-slate-900">{title}</h1>
+                {isEdit ? <StatusBadge status={item!.status} size="md" /> : <Badge tone="amber" dot size="md">New</Badge>}
+              </div>
+              {isEdit && (
+                <p className="text-[11px] text-slate-400">
+                  {item!.materialCount} material{item!.materialCount === 1 ? "" : "s"} · Created {fmtDate(item!.createdAt)} · Updated {fmtDate(item!.updatedAt)}
+                </p>
+              )}
+            </div>
           </div>
-          <h2 className="mt-1 text-2xl font-bold tracking-tight text-blue-900 ">
-            Material Category Configuration
-          </h2>
-          <p className="mt-1 text-xs text-blue-500 ">
-            Define and manage group categories to classify material catalog records.
-          </p>
+          <div className="flex flex-wrap items-center gap-2 lg:justify-end">
+            <button type="button" onClick={onCancel} className={buttonClass("ghost", "md")}>
+              Cancel
+            </button>
+            <button type="submit" disabled={saving} className={buttonClass("primary", "md")}>
+              {saving ? <Loader2 size={14} className="animate-spin" /> : <Save size={14} />}
+              {isEdit ? "Save Changes" : "Create Category"}
+            </button>
+          </div>
         </div>
-        <button
-          onClick={handleCreateOpen}
-          className="inline-flex items-center justify-center gap-2 rounded-xl bg-indigo-600 px-4 py-2.5 text-xs font-bold text-white shadow-md shadow-indigo-600/10 hover:bg-indigo-500 transition-all cursor-pointer"
-        >
-          <svg className="h-4.5 w-4.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2.5">
-            <path strokeLinecap="round" strokeLinejoin="round" d="M12 4v16m8-8H4" />
-          </svg>
-          Create Material Category
-        </button>
       </div>
 
-      {loading ? (
-        <div className="flex h-64 flex-col items-center justify-center rounded-2xl border border-blue-200 bg-white shadow-sm">
-          <div className="h-8 w-8 animate-spin rounded-full border-4 border-indigo-600 border-t-transparent"></div>
-          <span className="mt-4 text-xs font-medium text-blue-500">Retrieving material categories...</span>
-        </div>
-      ) : errorMessage && categories.length === 0 ? (
-        <div className="rounded-2xl border border-rose-200 bg-rose-50/50 p-6 text-center text-rose-800 shadow-sm">
-          <p className="text-sm font-semibold">{errorMessage}</p>
-          <button
-            onClick={loadData}
-            className="mt-4 inline-flex items-center gap-2 rounded-lg bg-rose-600 px-4 py-2 text-xs font-bold text-white hover:bg-rose-500"
-          >
-            Retry Connection
-          </button>
-        </div>
-      ) : (
-        <div className="space-y-8">
-          
-          {/* Main Table Card */}
-          <div className="overflow-hidden rounded-2xl border border-blue-200 bg-white shadow-sm ">
-            <div className="border-b border-blue-100 bg-blue-50/50 px-6 py-4.5 ">
-              <h3 className="text-sm font-bold text-blue-900 ">Active Material Categories</h3>
-              <p className="text-[11px] text-blue-500 ">Manage categories configured across the ERP</p>
-            </div>
-            
-            {activeCategories.length === 0 ? (
-              <div className="p-8 text-center text-xs text-blue-500 ">
-                No active material categories configured. Click "Create Material Category" to add one.
-              </div>
-            ) : (
-              <div className="overflow-x-auto">
-                <table className="min-w-full divide-y divide-blue-200 text-left">
-                  <thead className="bg-blue-50 text-xs font-semibold text-blue-500 uppercase tracking-wider">
-                    <tr>
-                      <th className="px-6 py-3.5">Category Name</th>
-                      <th className="px-6 py-3.5">Remarks</th>
-                      <th className="px-6 py-3.5 text-center">Status</th>
-                      <th className="px-6 py-3.5 text-right">Actions</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-blue-100 bg-white text-xs text-blue-700 ">
-                    {activeCategories.map((c) => (
-                      <tr key={c.id} className="hover:bg-blue-50/40 :bg-blue-850/10">
-                        {/* Name */}
-                        <td className="px-6 py-4 font-bold text-blue-900 ">
-                          {c.category}
-                        </td>
-                        
-                        {/* Remark */}
-                        <td className="px-6 py-4 max-w-xs truncate text-blue-500 ">
-                          {c.remark || <span className="text-blue-300 italic">—</span>}
-                        </td>
+      <FormError message={error} />
 
-                        {/* Status Toggle Switch */}
-                        <td className="px-6 py-4 text-center">
-                          <button
-                            onClick={() => handleToggleStatus(c.id, c.status)}
-                            className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider transition hover:opacity-85 ${
-                              c.status === "Active"
-                                ? "bg-emerald-50 text-emerald-600 "
-                                : "bg-amber-50 text-amber-600 "
-                            }`}
-                            title="Click to toggle status"
-                          >
-                            <span className={`h-1.5 w-1.5 rounded-full ${c.status === "Active" ? "bg-emerald-500" : "bg-amber-500"}`}></span>
-                            {c.status}
-                          </button>
-                        </td>
-
-                        {/* Action buttons */}
-                        <td className="px-6 py-4 text-right">
-                          <div className="flex items-center justify-end gap-2.5">
-                            <button
-                              onClick={() => handleEditOpen(c)}
-                              className="rounded-lg p-1.5 text-blue-400 hover:bg-blue-100 hover:text-blue-700 :bg-blue-800 cursor-pointer"
-                              title="Edit config"
-                            >
-                              <svg className="h-4.5 w-4.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2">
-                                <path strokeLinecap="round" strokeLinejoin="round" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" />
-                              </svg>
-                            </button>
-                            <button
-                              onClick={() => handleVoidCategory(c.id)}
-                              className="rounded-lg p-1.5 text-rose-400 hover:bg-rose-50 hover:text-rose-600 :bg-rose-950/25 cursor-pointer"
-                              title="Void record"
-                            >
-                              <svg className="h-4.5 w-4.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2">
-                                <path strokeLinecap="round" strokeLinejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
-                              </svg>
-                            </button>
-                          </div>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </div>
-
-          {/* Voided Categories Section */}
-          {voidedCategories.length > 0 && (
-            <div className="overflow-hidden rounded-2xl border border-blue-200 bg-white shadow-sm opacity-60">
-              <div className="border-b border-blue-100 bg-blue-50/50 px-6 py-3.5 flex items-center justify-between">
-                <div>
-                  <h3 className="text-xs font-bold text-blue-700 ">Voided Audit Records</h3>
-                  <p className="text-[10px] text-blue-500">No Delete Rule — Audit records retained permanently</p>
+      <div className="grid min-w-0 grid-cols-1 gap-4 xl:grid-cols-3">
+        <Card icon={FolderTree} tone="indigo" title="Category" description="The category name is locked once saved" className="xl:col-span-2">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <Field label="Category Name" required={!isEdit} error={missing ? "Required" : undefined} help={isEdit ? undefined : "e.g. Raw Plates. Must be unique."}>
+              {isEdit ? (
+                <div className={`${readOnlyClass} flex items-center justify-between`}>
+                  <span className="truncate">{item!.category}</span> <Lock size={12} className="shrink-0 text-slate-400" />
                 </div>
-                <span className="rounded-full bg-blue-200 px-2 py-0.5 text-[9px] font-bold text-blue-500 ">
-                  {voidedCategories.length} voided
-                </span>
-              </div>
-              <div className="overflow-x-auto">
-                <table className="min-w-full divide-y divide-blue-200 text-left">
-                  <thead className="bg-blue-50 text-xs font-semibold text-blue-500">
-                    <tr>
-                      <th className="px-6 py-2">Category Name</th>
-                      <th className="px-6 py-2">Remarks</th>
-                      <th className="px-6 py-2">Status</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-blue-100 bg-white text-xs text-blue-600">
-                    {voidedCategories.map((c) => (
-                      <tr key={c.id}>
-                        <td className="px-6 py-2.5 font-semibold">{c.category}</td>
-                        <td className="px-6 py-2.5 truncate max-w-xs">{c.remark || "—"}</td>
-                        <td className="px-6 py-2.5">
-                          <span className="rounded-full bg-rose-50 px-2 py-0.5 text-[9px] font-bold text-rose-600 uppercase">
-                            {c.status}
-                          </span>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-          )}
+              ) : (
+                <input
+                  value={category}
+                  onChange={(e) => {
+                    setCategory(e.target.value);
+                    setMissing(false);
+                  }}
+                  autoFocus
+                  placeholder="e.g. Raw Plates, Welding Rods"
+                  className={`${inputClass} ${missing ? "border-rose-300 bg-rose-50/40" : ""}`}
+                />
+              )}
+            </Field>
+            <Field label="Status" help={status === "Inactive" ? "Inactive categories aren't offered on new materials." : undefined}>
+              <Segmented options={["Active", "Inactive"] as const} value={status} onChange={setStatus} variant="primary" ariaLabel="Status" />
+            </Field>
+          </div>
+        </Card>
 
-        </div>
-      )}
-
-    </div>
+        <Card icon={StickyNote} tone="slate" title="Remark" description="Internal note, not printed" className="xl:self-start">
+          <textarea value={remark} onChange={(e) => setRemark(e.target.value)} autoFocus={isEdit} rows={5} placeholder="Optional notes about this category..." className={`${textareaClass} resize-y`} />
+        </Card>
+      </div>
+    </form>
   );
 }

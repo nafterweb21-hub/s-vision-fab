@@ -3,80 +3,69 @@
 import { revalidatePath } from "next/cache";
 import {
   getTermsConditions,
+  getTermsCondition,
   createTermsCondition,
   updateTermsCondition,
-  deleteTermsCondition,
+  voidTermsCondition,
 } from "@/lib/terms-condition";
+
+const PATH = "/dashboard/master-profile/terms-condition";
+const msg = (error: unknown, fallback: string) => (error instanceof Error && error.message) || fallback;
 
 export async function getTermsConditionsList() {
   try {
     const data = await getTermsConditions();
     return { success: true, data };
-  } catch (error: any) {
+  } catch (error) {
     console.error("Error fetching terms and conditions:", error);
     return { success: false, error: "Failed to fetch terms and conditions." };
-  }
-}
-
-export async function getTermsConditionDetail(id: string) {
-  try {
-    const data = await getTermsConditions();
-    const item = data.find((d: any) => d.id === id);
-    if (!item) return { success: false, error: "Profile not found." };
-    return { success: true, data: item };
-  } catch (error: any) {
-    console.error("Error fetching terms and condition detail:", error);
-    return { success: false, error: "Failed to fetch details." };
   }
 }
 
 export async function createTermsConditionProfile(data: { name: string; content: string; remark?: string }) {
   try {
     const newItem = await createTermsCondition(data);
-    revalidatePath("/dashboard/master-profile/terms-condition");
+    revalidatePath(PATH);
     return { success: true, data: newItem };
-  } catch (error: any) {
+  } catch (error) {
     console.error("Error creating terms and condition:", error);
-    return { success: false, error: error.message || "Failed to create profile." };
+    return { success: false, error: msg(error, "Failed to create profile.") };
   }
 }
 
-export async function updateTermsConditionProfile(id: string, data: { name?: string; content?: string; remark?: string; status?: string }) {
+export async function updateTermsConditionProfile(id: string, data: { content?: string; remark?: string; status?: string }) {
   try {
     const updated = await updateTermsCondition(id, data);
-    revalidatePath("/dashboard/master-profile/terms-condition");
+    revalidatePath(PATH);
     return { success: true, data: updated };
-  } catch (error: any) {
+  } catch (error) {
     console.error("Error updating terms and condition:", error);
-    return { success: false, error: error.message || "Failed to update profile." };
+    return { success: false, error: msg(error, "Failed to update profile.") };
   }
 }
 
 export async function toggleTermsConditionStatus(id: string) {
   try {
-    const items = await getTermsConditions();
-    const item = items.find((i: any) => i.id === id);
+    const item = await getTermsCondition(id);
     if (!item) return { success: false, error: "Profile not found." };
+    if (item.status === "Void") return { success: false, error: "A voided profile cannot be re-activated." };
 
-    const newStatus = item.status === "Active" ? "Inactive" : "Active";
-    const updated = await updateTermsCondition(id, {
-      status: newStatus,
-    });
-    revalidatePath("/dashboard/master-profile/terms-condition");
+    const updated = await updateTermsCondition(id, { status: item.status === "Active" ? "Inactive" : "Active" });
+    revalidatePath(PATH);
     return { success: true, data: updated };
-  } catch (error: any) {
+  } catch (error) {
     console.error("Error toggling status:", error);
-    return { success: false, error: error.message || "Failed to update status." };
+    return { success: false, error: msg(error, "Failed to update status.") };
   }
 }
 
-export async function deleteTermsConditionProfile(id: string) {
+export async function voidTermsConditionProfile(id: string) {
   try {
-    await deleteTermsCondition(id);
-    revalidatePath("/dashboard/master-profile/terms-condition");
-    return { success: true };
-  } catch (error: any) {
-    console.error("Error deleting terms and condition:", error);
-    return { success: false, error: error.message || "Failed to delete profile." };
+    const data = await voidTermsCondition(id);
+    revalidatePath(PATH);
+    return { success: true, data };
+  } catch (error) {
+    console.error("Error voiding terms and condition:", error);
+    return { success: false, error: msg(error, "Failed to void profile.") };
   }
 }

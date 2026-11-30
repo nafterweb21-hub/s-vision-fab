@@ -42,19 +42,34 @@ export async function createMaterial(data: {
   remark?: string;
   imageUrl?: string | null;
 }) {
+  const partNo = data.partNo?.trim() || null;
+  const description = data.description.trim();
+  if (!description) throw new Error("Description is required.");
+  if (!data.shape.trim()) throw new Error("Shape is required.");
+  if (!data.categoryId) throw new Error("Material Category is required.");
+
+  // Both are unique; name the clash instead of surfacing Prisma's P2002.
+  const [dupPart, dupDesc] = await Promise.all([
+    partNo ? prisma.materialProfile.findUnique({ where: { partNo }, select: { id: true } }) : null,
+    prisma.materialProfile.findUnique({ where: { description }, select: { id: true } }),
+  ]);
+  if (dupPart) throw new Error(`Part No "${partNo}" already exists.`);
+  if (dupDesc) throw new Error(`A material with the description "${description}" already exists.`);
+
   return prisma.materialProfile.create({
     data: {
-      partNo: data.partNo || null,
-      description: data.description,
-      shape: data.shape,
-      size: data.size || null,
+      partNo,
+      description,
+      shape: data.shape.trim(),
+      size: data.size?.trim() || null,
       categoryId: data.categoryId,
-      remark: data.remark || null,
+      remark: data.remark?.trim() || null,
       imageUrl: data.imageUrl || null,
     },
   });
 }
 
+/** Part No and description are fixed once saved; everything else can change. Voided materials are frozen. */
 export async function updateMaterial(
   id: string,
   data: {
@@ -66,13 +81,21 @@ export async function updateMaterial(
     status?: string;
   }
 ) {
+  const existing = await prisma.materialProfile.findUnique({ where: { id }, select: { status: true } });
+  if (!existing) throw new Error("Material not found.");
+  if (existing.status === "Void") throw new Error("A voided material cannot be changed.");
+  if (data.status !== undefined && data.status !== "Active" && data.status !== "Inactive") {
+    throw new Error("Status must be Active or Inactive; use Void to void.");
+  }
+  if (data.shape !== undefined && !data.shape.trim()) throw new Error("Shape is required.");
+
   return prisma.materialProfile.update({
     where: { id },
     data: {
-      shape: data.shape,
-      size: data.size !== undefined ? data.size : undefined,
-      categoryId: data.categoryId,
-      remark: data.remark !== undefined ? data.remark : undefined,
+      shape: data.shape?.trim(),
+      size: data.size !== undefined ? data.size?.trim() || null : undefined,
+      categoryId: data.categoryId || undefined,
+      remark: data.remark !== undefined ? data.remark?.trim() || null : undefined,
       imageUrl: data.imageUrl !== undefined ? data.imageUrl || null : undefined,
       status: data.status,
     },
@@ -80,27 +103,12 @@ export async function updateMaterial(
 }
 
 /**
- * A material referenced by a document cannot be removed — the foreign key would
- * reject it anyway, but with an opaque error. Name the blockers instead.
+ * Void a material (status "Void"). It drops out of PO / PR pickers but stays on
+ * past documents and in Inventory, so stock is never hidden. Cannot be undone.
  */
-export async function deleteMaterial(id: string) {
-  const [poLines, prLines, stockItem] = await Promise.all([
-    prisma.purchaseOrderItem.count({ where: { materialProfileId: id } }),
-    prisma.purchaseRequisitionItem.count({ where: { materialProfileId: id } }),
-    prisma.stockItem.findUnique({ where: { materialProfileId: id }, select: { itemType: true } }),
-  ]);
-
-  const blockers: string[] = [];
-  if (poLines > 0) blockers.push(`${poLines} purchase order line${poLines > 1 ? "s" : ""}`);
-  if (prLines > 0) blockers.push(`${prLines} purchase requisition line${prLines > 1 ? "s" : ""}`);
-  if (stockItem) {
-    blockers.push(stockItem.itemType === "RAW_MATERIAL" ? "a raw material record" : "a consumable record");
-  }
-
-  if (blockers.length > 0) {
-    throw new Error(`This material is used by ${blockers.join(" and ")}, so it cannot be deleted.`);
-  }
-
-  await prisma.materialProfile.delete({ where: { id } });
-  return true;
+export async function voidMaterial(id: string) {
+  const existing = await prisma.materialProfile.findUnique({ where: { id } });
+  if (!existing) throw new Error("Material not found.");
+  if (existing.status === "Void") return existing;
+  return prisma.materialProfile.update({ where: { id }, data: { status: "Void" } });
 }
